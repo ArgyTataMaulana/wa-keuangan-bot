@@ -1,12 +1,12 @@
 {
-  "name": "Keuangan Bot",
-  "short_name": "Keuangan",
-  "description": "Bot pencatat keuangan pribadi langsung ke Google Sheets",
+  "name": "Keuangan AI — Catat & Dashboard",
+  "short_name": "Keuangan AI",
+  "description": "Asisten pencatat keuangan AI, dashboard visual, dan invoice PDF otomatis ke Google Sheets",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "theme_color": "#0d1117",
-  "background_color": "#0d1117",
+  "theme_color": "#0F172A",
+  "background_color": "#0F172A",
   "lang": "id",
   "icons": [
     {

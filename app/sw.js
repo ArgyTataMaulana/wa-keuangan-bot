@@ -1,8 +1,8 @@
 /* ================================================================
-   SERVICE WORKER — Keuangan Bot PWA
+   SERVICE WORKER — Keuangan AI PWA v5
    ================================================================ */
 
-const CACHE_NAME   = 'keuangan-bot-v4';
+const CACHE_NAME = 'keuangan-ai-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -10,20 +10,15 @@ const STATIC_ASSETS = [
   './app.js',
   './manifest.json',
   './icons/icon-512.png',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap',
 ];
 
-/* ── Install: cache semua aset statis ──────────────────────────── */
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(STATIC_ASSETS).catch(() => {/* ignore font errors */})
-    )
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS).catch(() => {}))
   );
   self.skipWaiting();
 });
 
-/* ── Activate: hapus cache lama ────────────────────────────────── */
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
@@ -33,26 +28,25 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 
-/* ── Fetch: cache-first untuk aset, network-first untuk API ──── */
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
-  // Selalu pass-through ke network untuk Google Script API calls
-  if (url.hostname.includes('script.google.com')) {
-    return; // tidak intercept
+  // Selalu bypass untuk Google Apps Script API calls
+  if (url.hostname.includes('script.google.com') || e.request.method !== 'GET') {
+    return;
   }
 
-  // Cache-first untuk aset statis
+  // Network-first untuk aset aplikasi agar update selalu langsung masuk,
+  // fallback ke cache jika sedang offline.
   e.respondWith(
-    caches.match(e.request).then((cached) =>
-      cached || fetch(e.request).then((response) => {
-        // Cache response baru jika berhasil
-        if (response.ok && e.request.method === 'GET') {
+    fetch(e.request)
+      .then((response) => {
+        if (response.ok) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(e.request, clone));
         }
         return response;
-      }).catch(() => cached) // fallback ke cache jika offline
-    )
+      })
+      .catch(() => caches.match(e.request))
   );
 });

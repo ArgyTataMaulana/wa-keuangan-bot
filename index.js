@@ -18,6 +18,7 @@ import { Boom } from '@hapi/boom';
 
 // ── Konfigurasi ────────────────────────────────────────────────
 const GOOGLE_SCRIPT_URL = process.env.GOOGLE_SCRIPT_URL;
+const API_SECRET        = process.env.API_SECRET || '';
 const OWNER_NUMBER      = process.env.OWNER_NUMBER || '';
 const SESSION_NAME      = process.env.SESSION_NAME || 'keuangan-bot';
 const OWNER_ONLY        = process.env.OWNER_ONLY !== 'false'; // default: true
@@ -78,6 +79,7 @@ async function kirimKeGoogleScript(pesan, from, sessionName) {
   try {
     const payload = {
       body:    pesan,
+      secret:  API_SECRET,
       from:    from,
       session: sessionName,
       security: { sanitized: true, source: 'wa-keuangan-bot' },
@@ -162,14 +164,11 @@ async function startBot() {
           ? lastDisconnect.error.output?.statusCode !== DisconnectReason.loggedOut
           : true;
 
-      if (shouldReconnect && reconnectCount < 5) {
+      if (shouldReconnect) {
         reconnectCount++;
-        const delay = reconnectCount * 3000;
+        const delay = Math.min(30_000, 3_000 * Math.pow(2, Math.min(reconnectCount - 1, 4)));
         console.log(`\n🔄 Koneksi terputus. Reconnect ke-${reconnectCount} dalam ${delay / 1000}s...`);
         setTimeout(startBot, delay);
-      } else if (reconnectCount >= 5) {
-        console.log('\n❌ Gagal reconnect setelah 5 percobaan. Restart bot secara manual.');
-        process.exit(1);
       } else {
         console.log('\n🚪 Bot logout. Hapus folder auth_' + SESSION_NAME + ' untuk scan ulang.');
         process.exit(0);

@@ -6,41 +6,71 @@
   <meta name="theme-color" content="#0F172A">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Keuangan Bot">
-  <meta name="description" content="Bot Pencatat Keuangan AI dan Invoice Otomatis">
-  <title>Keuangan AI Bot</title>
+  <meta name="apple-mobile-web-app-title" content="Keuangan AI">
+  <meta name="description" content="Asisten Pencatat Keuangan AI, Dashboard, dan Invoice PDF Otomatis">
+  <title>Keuangan AI — Catat &amp; Dashboard</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icons/icon-512.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="setup-modal" class="modal hidden">
+  <!-- Setup Modal -->
+  <div id="setup-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="setup-title">
     <div class="modal-backdrop"></div>
     <div class="modal-card">
       <div class="modal-icon">&#9881;</div>
-      <h2>Setup Pertama Kali</h2>
-      <p>Masukkan URL Google Apps Script kamu untuk mulai mencatat keuangan ke Google Sheets.</p>
+      <h2 id="setup-title">Koneksi Google Sheets</h2>
+      <p>Masukkan URL Web App Apps Script dan Kode Rahasia (API Secret) untuk menghubungkan aplikasi dengan Sheets kamu.</p>
       <div class="field-group">
         <label for="script-url-input">URL Google Apps Script</label>
         <input type="url" id="script-url-input" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
-        <span class="field-hint">Dapatkan dari: Apps Script > Deploy > Web App > URL</span>
+        <span class="field-hint">Apps Script &gt; Deploy &gt; Web App &gt; URL</span>
+      </div>
+      <div class="field-group">
+        <label for="api-secret-input">Kode Rahasia (API Secret)</label>
+        <input type="password" id="api-secret-input" placeholder="Sama dengan API_SECRET di Script Properties" autocomplete="off" spellcheck="false">
+        <span class="field-hint">Wajib diisi jika API_SECRET aktif di Apps Script</span>
       </div>
       <button id="save-url-btn" class="btn-primary" disabled>Simpan &amp; Mulai</button>
     </div>
   </div>
+
+  <!-- PIN Lock Modal -->
+  <div id="pin-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pin-title">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card confirm-card">
+      <div class="modal-icon">&#128274;</div>
+      <h2 id="pin-title">Masukkan PIN</h2>
+      <p id="pin-desc">Aplikasi terkunci untuk melindungi data keuanganmu.</p>
+      <div class="field-group">
+        <input type="password" id="pin-input" inputmode="numeric" maxlength="6" placeholder="4–6 digit angka" autocomplete="off">
+        <span class="field-hint pin-error hidden" id="pin-error">PIN salah, coba lagi.</span>
+      </div>
+      <div class="confirm-actions">
+        <button id="pin-cancel-btn" class="btn-secondary hidden" type="button">Batal</button>
+        <button id="pin-submit-btn" class="btn-primary" type="button">Buka</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dropdown Menu -->
   <div id="dropdown-menu" class="dropdown hidden">
-    <button class="dropdown-item" data-cmd="render dashboard"><span class="di-icon">&#128202;</span> Perbarui Dashboard</button>
-    <button class="dropdown-item" data-cmd="laporan hari ini"><span class="di-icon">&#128202;</span> Laporan Hari Ini</button>
-    <button class="dropdown-item" data-cmd="laporan bulan ini"><span class="di-icon">&#128198;</span> Laporan Bulan Ini</button>
+    <button class="dropdown-item" data-cmd="laporan hari ini"><span class="di-icon">&#128197;</span> Laporan Hari Ini</button>
+    <button class="dropdown-item" data-cmd="laporan minggu ini"><span class="di-icon">&#128200;</span> Laporan 7 Hari</button>
+    <button class="dropdown-item" data-cmd="laporan bulan ini"><span class="di-icon">&#128202;</span> Laporan Bulan Ini</button>
+    <button class="dropdown-item" data-cmd="laporan bulan lalu"><span class="di-icon">&#128198;</span> Laporan Bulan Lalu</button>
     <button class="dropdown-item" data-cmd="cek invoice"><span class="di-icon">&#128220;</span> Cek Tagihan Invoice</button>
-    <button class="dropdown-item" data-cmd="help"><span class="di-icon">&#10067;</span> Panduan Bot</button>
+    <button class="dropdown-item" data-cmd="help"><span class="di-icon">&#10067;</span> Panduan Perintah</button>
     <div class="dropdown-divider"></div>
-    <button class="dropdown-item" id="change-url-btn"><span class="di-icon">&#128279;</span> Ganti URL Script</button>
+    <button class="dropdown-item" id="pin-setting-btn"><span class="di-icon">&#128274;</span> <span id="pin-setting-label">Atur PIN Kunci</span></button>
+    <button class="dropdown-item" id="change-url-btn"><span class="di-icon">&#128279;</span> Pengaturan Koneksi</button>
     <button class="dropdown-item danger" id="clear-history-btn"><span class="di-icon">&#128465;</span> Hapus Riwayat Chat</button>
   </div>
+
+  <!-- Confirm Modal -->
   <div id="confirm-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-backdrop"></div>
     <div class="modal-card confirm-card">
@@ -53,12 +83,14 @@
       </div>
     </div>
   </div>
+
+  <!-- Main App Shell -->
   <div id="app">
     <header class="header">
       <div class="header-left">
         <div class="bot-avatar">&#128176;</div>
         <div class="bot-info">
-          <span class="bot-name">Keuangan Bot v4.2</span>
+          <span class="bot-name">Keuangan AI</span>
           <span class="bot-status" id="bot-status">&#9679; Siap</span>
         </div>
       </div>
@@ -71,28 +103,98 @@
         </button>
       </div>
     </header>
-    <main class="chat-area" id="chat-area" role="log" aria-live="polite" aria-label="Percakapan">
-      <div class="date-badge" id="date-badge"></div>
-    </main>
-    <div class="quick-commands" aria-label="Aksi cepat">
-      <button class="chip" data-cmd="saldo">&#128179; Saldo</button>
-      <button class="chip" data-cmd="laporan bulan ini">&#128202; Bulan Ini</button>
-      <button class="chip" data-cmd="cek invoice">&#128220; Invoice</button>
-      <button class="chip" data-cmd="undo">&#8630; Undo</button>
-      <button class="chip chip-warning" data-cmd="redo">&#8631; Redo</button>
-    </div>
-    <div class="input-bar">
-      <div class="textarea-wrapper">
-        <textarea id="message-input" placeholder="Ketik/Bicara: makan 25k, Invoice ke Budi 500k..." rows="1" maxlength="500" aria-label="Pesan"></textarea>
+
+    <!-- View Tabs -->
+    <nav class="tab-bar" role="tablist" aria-label="Tampilan utama">
+      <button class="tab-btn active" id="tab-chat" data-tab="chat" role="tab" aria-selected="true">&#128172; Catat Chat</button>
+      <button class="tab-btn" id="tab-dashboard" data-tab="dashboard" role="tab" aria-selected="false">&#128202; Dashboard</button>
+    </nav>
+
+    <!-- Chat View -->
+    <section id="view-chat" class="view-pane">
+      <main class="chat-area" id="chat-area" role="log" aria-live="polite" aria-label="Percakapan">
+        <div class="date-badge" id="date-badge"></div>
+      </main>
+      <div class="quick-commands" aria-label="Aksi cepat">
+        <button class="chip" data-cmd="saldo">&#128179; Saldo</button>
+        <button class="chip" data-cmd="laporan bulan ini">&#128202; Bulan Ini</button>
+        <button class="chip" data-cmd="laporan bulan lalu">&#128198; Bulan Lalu</button>
+        <button class="chip" data-cmd="cek invoice">&#128220; Invoice</button>
+        <button class="chip" data-cmd="undo">&#8630; Undo</button>
+        <button class="chip chip-warning" data-cmd="redo">&#8631; Redo</button>
       </div>
-      <button id="mic-btn" class="mic-btn" title="Rekam Suara" aria-label="Input Suara">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-      </button>
-      <button id="send-btn" class="send-btn" disabled aria-label="Kirim">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
-      </button>
-    </div>
+      <div class="input-bar">
+        <div class="textarea-wrapper">
+          <textarea id="message-input" placeholder="Ketik/Bicara: kopi 20rb, bensin 50rb BCA..." rows="1" maxlength="500" aria-label="Pesan"></textarea>
+        </div>
+        <button id="mic-btn" class="mic-btn" title="Rekam Suara" aria-label="Input Suara">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+        </button>
+        <button id="send-btn" class="send-btn" disabled aria-label="Kirim">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- Dashboard View -->
+    <section id="view-dashboard" class="view-pane hidden">
+      <div class="dash-scroll" id="dash-content">
+        <div class="dash-top-row">
+          <span class="dash-updated" id="dash-updated">Memuat data...</span>
+          <button class="dash-refresh-btn" id="dash-refresh-btn" type="button">&#8635; Refresh</button>
+        </div>
+
+        <div class="dash-hero">
+          <span class="dash-label">TOTAL SALDO</span>
+          <div class="dash-hero-val" id="dash-total-saldo">Rp 0</div>
+          <div class="dash-net-row">
+            <span>Arus Kas Bulan Ini:</span>
+            <strong id="dash-net">Rp 0</strong>
+          </div>
+        </div>
+
+        <div class="dash-grid-2">
+          <div class="dash-card">
+            <span class="dash-label">PEMASUKAN</span>
+            <div class="dash-val income" id="dash-masuk">Rp 0</div>
+          </div>
+          <div class="dash-card">
+            <span class="dash-label">PENGELUARAN</span>
+            <div class="dash-val expense" id="dash-keluar">Rp 0</div>
+          </div>
+        </div>
+
+        <div class="dash-card dash-piutang hidden" id="dash-piutang-card">
+          <div>
+            <span class="dash-label">PIUTANG BELUM LUNAS</span>
+            <div class="dash-val gold" id="dash-piutang-val">Rp 0</div>
+          </div>
+          <span class="dash-badge" id="dash-piutang-count">0 invoice</span>
+        </div>
+
+        <div class="dash-section">
+          <h3>Saldo Rekening</h3>
+          <div class="dash-list" id="dash-rekening-list">
+            <div class="dash-empty">Belum ada rekening tercatat.</div>
+          </div>
+        </div>
+
+        <div class="dash-section">
+          <h3>Pengeluaran per Kategori (Bulan Ini)</h3>
+          <div class="dash-bars" id="dash-category-bars">
+            <div class="dash-empty">Belum ada pengeluaran bulan ini.</div>
+          </div>
+        </div>
+
+        <div class="dash-section">
+          <h3>Transaksi Terbaru</h3>
+          <div class="dash-list" id="dash-recent-list">
+            <div class="dash-empty">Belum ada transaksi.</div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
-  <script src="app.js?v=6"></script>
+  <script src="app.js"></script>
 </body>
 </html>
