@@ -168,7 +168,6 @@ function handleBatchTransaksi_(ss, session, from, pesan, items) {
     lines.push((items.length > 1 ? (i + 1) + '. ' : '') + it.cat + ' (' + rek + '): ' + sign + 'Rp ' + formatRupiah_(it.amt));
   }
 
-  updateDashboardSheet_(ss);
   SpreadsheetApp.flush();
 
   const saldoLines = Object.keys(touchedAccounts).map(function (rek) {
@@ -222,7 +221,6 @@ function handleTransfer_(ss, session, from, pesan, tf) {
     rek: fromRek + ' -> ' + toRek,
   });
 
-  updateDashboardSheet_(ss);
   SpreadsheetApp.flush();
 
   return '*TRANSFER BERHASIL*\n---\n' +
@@ -267,7 +265,6 @@ function handleUndo_(ss) {
   }
 
   sheet.getRange(rowNumber, 9).setValue('DIBATALKAN');
-  updateDashboardSheet_(ss);
   SpreadsheetApp.flush();
 
   return '*UNDO BERHASIL*\n---\nTransaksi: ' + row[4] + '\nJumlah: Rp ' + formatRupiah_(amount) + '\nRekening: ' + account + '\n---\nSaldo sudah dikembalikan. Ketik *redo* bila ingin memulihkannya.';
@@ -309,7 +306,6 @@ function handleRedo_(ss) {
   }
 
   sheet.getRange(rowNumber, 9).setValue('AKTIF');
-  updateDashboardSheet_(ss);
   SpreadsheetApp.flush();
 
   return '*REDO BERHASIL*\n---\nTransaksi: ' + row[4] + '\nJumlah: Rp ' + formatRupiah_(amount) + '\nRekening: ' + account + '\n---\nTransaksi dan saldo telah dipulihkan.';
@@ -339,7 +335,6 @@ function handleSetSaldoAwal_(ss, pesan) {
     sheet.appendRow([safeCellValue_(capitalize_(account)), amount]);
   }
 
-  updateDashboardSheet_(ss);
   return 'Saldo *' + capitalize_(account) + '* berhasil diatur: Rp ' + formatRupiah_(amount);
 }
 
@@ -593,7 +588,6 @@ function handlePelunasanInvoice_(ss, pesan) {
     rek: account,
   });
   updateRekeningBalance_(ss, account, amount, 'Masuk');
-  updateDashboardSheet_(ss);
   SpreadsheetApp.flush();
 
   return '*PELUNASAN BERHASIL*\n---\nID: ' + row[0] + '\nKlien: ' + row[2] + '\nJumlah: Rp ' + formatRupiah_(amount) + '\nMasuk ke: ' + account;
@@ -1041,7 +1035,10 @@ function getHelpText_() {
 // FUNGSI SETUP SEKALI KLIK (JALANKAN SEKALI DI EDITOR APPS SCRIPT)
 // ============================================================================
 function setupAwal() {
+  Logger.log('1/4 Membuka Spreadsheet...');
   const ss = SpreadsheetApp.openById(getProp_('SPREADSHEET_ID'));
+
+  Logger.log('2/4 Menyiapkan sheet Transaksi, Rekening, Invoice...');
   getOrCreateSheet_(ss, CONFIG.SHEET_TRANSAKSI, [
     'Timestamp', 'Session', 'From', 'Pesan', 'Kategori', 'Jumlah', 'Tipe', 'Rekening', 'Status',
   ]);
@@ -1050,8 +1047,12 @@ function setupAwal() {
     'Invoice ID', 'Tanggal', 'Nama Klien', 'Deskripsi', 'Jumlah',
     'Jatuh Tempo', 'Status', 'Tanggal Lunas', 'Rekening Lunas', 'Link PDF',
   ]);
-  updateDashboardSheet_(ss);
+
+  Logger.log('3/4 Menyiapkan folder PDF Invoice di Google Drive...');
   getOrCreateDriveFolder_(CONFIG.INVOICE_FOLDER_NAME);
-  UrlFetchApp.fetch('https://www.google.com');
-  Logger.log('Setup Awal Finance Engine v5.0 berhasil! Semua sheet dan izin siap.');
+
+  Logger.log('4/4 Menguji izin akses internet (Groq)...');
+  UrlFetchApp.fetch('https://api.groq.com', { muteHttpExceptions: true });
+
+  Logger.log('SELESAI! Finance Engine v5.0 siap di-deploy sebagai Web App.');
 }
