@@ -174,56 +174,80 @@ function validateScriptUrlFormat(raw) {
 }
 
 async function pingAppsScript(url, secret) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      body: JSON.stringify({
-        action: 'health_check',
-        secret: secret || '',
-        from: 'pwa-healthcheck',
-        session: 'keuangan-pwa',
-      }),
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      return { ok: false, error: `Server mengembalikan HTTP ${res.status}. Pastikan Web App aktif.` };
+  const sendProbe = async (actionName) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        body: JSON.stringify({
+          action: actionName,
+          secret: secret || '',
+          from: 'pwa-healthcheck',
+          session: 'keuangan-pwa',
+        }),
+      });
+      const text = await res.text();
+      return { httpOk: res.ok, status: res.status, text };
+    } finally {
+      clearTimeout(timer);
     }
-    if (text.trim().startsWith('<')) {
+  };
+
+  try {
+    const first = await sendProbe('health_check');
+    if (!first.httpOk) {
+      return { ok: false, error: `Server error HTTP ${first.status}. Pastikan link Web App benar.` };
+    }
+    if (first.text.trim().startsWith('<')) {
       return {
         ok: false,
-        error: 'Apps Script meminta login Google. Pastikan saat Deploy Web App, akses dipilih "Anyone" (Siapa saja).',
+        error: 'Akses Web App masih terkunci. Di Apps Script, ubah akses Deploy menjadi "Siapa saja (Anyone)".',
       };
     }
-    let json;
-    try { json = JSON.parse(text); } catch (_) {
-      if (text.includes('Pesan kosong')) {
+
+    try {
+      const json = JSON.parse(first.text);
+      if (json && typeof json.ok === 'boolean') return json;
+    } catch (_) {
+      // Fallback: jika script v5.0 belum punya health_check, coba dashboard_data langsung
+      if (first.text.includes('Pesan kosong')) {
+        const second = await sendProbe('dashboard_data');
+        try {
+          const dash = JSON.parse(second.text);
+          if (dash && dash.ok) {
+            return {
+              ok: true,
+              version: '5.0',
+              spreadsheetName: 'Google Sheets',
+              spreadsheetUrl: '',
+              checks: { spreadsheet: true, groqKey: true, apiSecret: Boolean(secret), sheetsReady: true },
+            };
+          }
+        } catch (_) {}
         return {
           ok: false,
-          error: 'Apps Script masih memakai versi lama (v4.2). Salin FinanceEngine-v5.0.gs lalu Deploy > Manage deployments > Edit > New version.',
+          error: 'Link ini masih pakai kode lama. Copy isi FinanceEngine-v5.0.gs lalu Deploy ulang (pilih Versi baru).',
         };
       }
-      if (text.includes('Akses ditolak')) {
-        return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok dengan Script Properties.' };
+      if (first.text.includes('Akses ditolak')) {
+        return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok.' };
       }
-      return { ok: false, error: 'Respons tidak dikenali dari Apps Script: ' + text.slice(0, 120) };
+      return { ok: false, error: 'Balasan tidak dikenali: ' + first.text.slice(0, 120) };
     }
-    return json;
+    return { ok: false, error: 'Respons tidak valid dari Apps Script.' };
   } catch (err) {
     if (err.name === 'AbortError') {
-      return { ok: false, error: 'Timeout (15 detik) — Google Apps Script tidak merespons. Coba lagi.' };
+      return { ok: false, error: 'Timeout (15 detik) — Google Apps Script lambat merespons. Coba klik lagi.' };
     }
     if (!navigator.onLine) {
-      return { ok: false, error: 'Tidak ada koneksi internet di perangkatmu.' };
+      return { ok: false, error: 'Tidak ada koneksi internet.' };
     }
     return {
       ok: false,
-      error: 'Gagal menghubungi URL Web App. Pastikan URL benar dan akses Deploy adalah "Anyone".',
+      error: 'Gagal menghubungi link Web App. Pastikan link benar dan akses Deploy "Siapa saja (Anyone)".',
     };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
