@@ -61,7 +61,8 @@ function doPost(e) {
     if (data.action === 'dashboard_data') {
       lock.waitLock(15000);
       const ss = getSpreadsheet_();
-      return respondJson_(buildDashboardData_(ss));
+      const period = sanitizeLabel_(data.period || 'bulan_ini').toLowerCase();
+      return respondJson_(buildDashboardData_(ss, period));
     }
 
     const checked = validateMessage_(data.body);
@@ -712,9 +713,16 @@ function validateAIResult_(ai) {
 // ============================================================================
 // DASHBOARD DATA (JSON UNTUK PWA) & SHEET DASHBOARD
 // ============================================================================
-function buildDashboardData_(ss) {
+function buildDashboardData_(ss, period) {
   const now = new Date();
+  const mode = ['hari_ini', 'minggu_ini', 'bulan_ini', 'bulan_lalu'].includes(period) ? period : 'bulan_ini';
+  const todayStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'dd/MM/yyyy');
   const monthStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'MM/yyyy');
+  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prevMonthStr = Utilities.formatDate(prevMonthDate, CONFIG.TIMEZONE, 'MM/yyyy');
+  const sevenDaysAgo = new Date(now.getTime() - 6 * 86400000);
+  sevenDaysAgo.setHours(0, 0, 0, 0);
+
   const tr = ss.getSheetByName(CONFIG.SHEET_TRANSAKSI);
   const rek = ss.getSheetByName(CONFIG.SHEET_REKENING);
   const inv = ss.getSheetByName(CONFIG.SHEET_INVOICE);
@@ -731,6 +739,7 @@ function buildDashboardData_(ss) {
 
   let masuk = 0;
   let keluar = 0;
+  let txCount = 0;
   const catMap = {};
   const recent = [];
   if (tr && tr.getLastRow() > 1) {
@@ -743,7 +752,17 @@ function buildDashboardData_(ss) {
       const type = String(r[6] || '');
       const account = String(r[7] || CONFIG.DEFAULT_REKENING);
 
-      if (ts.substring(3, 10) === monthStr) {
+      let inPeriod = false;
+      if (mode === 'hari_ini') inPeriod = ts.substring(0, 10) === todayStr;
+      else if (mode === 'bulan_ini') inPeriod = ts.substring(3, 10) === monthStr;
+      else if (mode === 'bulan_lalu') inPeriod = ts.substring(3, 10) === prevMonthStr;
+      else if (mode === 'minggu_ini') {
+        const parsed = parseIdDate_(ts);
+        inPeriod = parsed && parsed >= sevenDaysAgo;
+      }
+
+      if (inPeriod) {
+        txCount++;
         if (type === 'Masuk') masuk += amt;
         if (type === 'Keluar') {
           keluar += amt;
@@ -770,14 +789,25 @@ function buildDashboardData_(ss) {
     });
   }
 
+  const daysDivisor = mode === 'hari_ini' ? 1 : mode === 'minggu_ini' ? 7 : mode === 'bulan_lalu'
+    ? new Date(now.getFullYear(), now.getMonth(), 0).getDate()
+    : Math.max(1, now.getDate());
+  const savingsRate = masuk > 0 ? Math.round(((masuk - keluar) / masuk) * 100) : 0;
+
   return {
     ok: true,
+    period: mode,
     totalSaldo: totalSaldo,
     bulanIni: { masuk: masuk, keluar: keluar, bersih: masuk - keluar },
+    metrics: {
+      savingsRate: savingsRate,
+      avgHarianKeluar: Math.round(keluar / daysDivisor),
+      txCount: txCount,
+    },
     rekening: rekening,
     kategoriKeluar: kategoriKeluar,
     piutang: { count: piutangCount, total: piutangTotal },
-    transaksiTerbaru: recent.slice(-8).reverse(),
+    transaksiTerbaru: recent.slice(-30).reverse(),
     updatedAt: Utilities.formatDate(now, CONFIG.TIMEZONE, 'dd MMM yyyy HH:mm'),
   };
 }

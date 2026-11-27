@@ -58,18 +58,32 @@ const dashPiutangVal   = document.getElementById('dash-piutang-val');
 const dashPiutangCount = document.getElementById('dash-piutang-count');
 const dashRekList      = document.getElementById('dash-rekening-list');
 const dashCatBars      = document.getElementById('dash-category-bars');
+const dashDonutWrap    = document.getElementById('dash-donut-wrap');
 const dashRecentList   = document.getElementById('dash-recent-list');
+const dashTxCount      = document.getElementById('dash-tx-count');
+const dashAvgDaily     = document.getElementById('dash-avg-daily');
+const dashSavingsRate  = document.getElementById('dash-savings-rate');
+const dashSavingsHint  = document.getElementById('dash-savings-hint');
+const dashInsightText  = document.getElementById('dash-insight-text');
+const dashSearch       = document.getElementById('dash-search');
+const dashTypeFilter   = document.getElementById('dash-type-filter');
+const periodPills      = document.querySelectorAll('.period-pill');
+const dashActionBtns   = document.querySelectorAll('.dash-action-btn');
 
 // ── State ─────────────────────────────────────────────────────────
-let scriptUrl       = localStorage.getItem(KEY_URL) || '';
-let apiSecret       = localStorage.getItem(KEY_SECRET) || '';
-let isSending       = false;
-let typingEl        = null;
-let recognition     = null;
-let isRecording     = false;
-let confirmCallback = null;
-let pinMode         = 'unlock'; // 'unlock' | 'set' | 'remove'
-let dashboardLoaded = false;
+let scriptUrl        = localStorage.getItem(KEY_URL) || '';
+let apiSecret        = localStorage.getItem(KEY_SECRET) || '';
+let isSending        = false;
+let typingEl         = null;
+let recognition      = null;
+let isRecording      = false;
+let confirmCallback  = null;
+let pinMode          = 'unlock'; // 'unlock' | 'set' | 'remove'
+let dashboardLoaded  = false;
+let currentPeriod    = 'bulan_ini';
+let cachedRecentTx   = [];
+
+const CHART_COLORS = ['#10b981', '#60a5fa', '#fb7185', '#f59e0b', '#a78bfa', '#2dd4bf'];
 
 const MAX_MESSAGE_LENGTH = 500;
 const INJECTION_PATTERNS = [
@@ -280,11 +294,33 @@ function bindEvents() {
     if (e.key === 'Enter') handlePinSubmit();
   });
 
-  // Tabs
+  // Tabs & Dashboard controls
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
   dashRefreshBtn.addEventListener('click', () => loadDashboard(true));
+
+  periodPills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      currentPeriod = pill.dataset.period;
+      periodPills.forEach((p) => p.classList.toggle('active', p === pill));
+      loadDashboard(true);
+    });
+  });
+
+  dashActionBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchTab('chat');
+      const prefill = btn.dataset.prefill || '';
+      msgInput.value = prefill;
+      autoResize(msgInput);
+      sendBtn.disabled = msgInput.value.trim() === '';
+      msgInput.focus();
+    });
+  });
+
+  dashSearch?.addEventListener('input', renderFilteredTransactions);
+  dashTypeFilter?.addEventListener('change', renderFilteredTransactions);
 
   // Chat input
   msgInput.addEventListener('input', () => {
@@ -375,6 +411,7 @@ async function loadDashboard(showLoading = true) {
       method: 'POST',
       body: JSON.stringify({
         action: 'dashboard_data',
+        period: currentPeriod,
         secret: apiSecret,
         from: 'pwa-user',
         session: 'keuangan-pwa',
@@ -383,6 +420,9 @@ async function loadDashboard(showLoading = true) {
     const text = await res.text();
     let data;
     try { data = JSON.parse(text); } catch (_) {
+      if (text.includes('Pesan kosong')) {
+        throw new Error('Apps Script kamu masih versi lama. Deploy ulang FinanceEngine-v5.0.gs lalu update URL di Pengaturan Koneksi.');
+      }
       throw new Error(text || 'Respons bukan JSON valid');
     }
     if (!data || !data.ok) throw new Error('Gagal memuat data dashboard.');
@@ -397,14 +437,39 @@ async function loadDashboard(showLoading = true) {
 }
 
 function renderDashboard(data) {
+  const masuk = data.bulanIni?.masuk || 0;
+  const keluar = data.bulanIni?.keluar || 0;
+  const bersih = data.bulanIni?.bersih || 0;
+  const rate = data.metrics?.savingsRate ?? (masuk > 0 ? Math.round((bersih / masuk) * 100) : 0);
+  const avgDaily = data.metrics?.avgHarianKeluar || 0;
+  const txCount = data.metrics?.txCount || 0;
+
   dashUpdated.textContent = 'Diperbarui: ' + (data.updatedAt || '-');
   dashTotalSaldo.textContent = 'Rp ' + formatRupiah(data.totalSaldo);
-  dashMasuk.textContent = 'Rp ' + formatRupiah(data.bulanIni?.masuk || 0);
-  dashKeluar.textContent = 'Rp ' + formatRupiah(data.bulanIni?.keluar || 0);
+  dashMasuk.textContent = 'Rp ' + formatRupiah(masuk);
+  dashKeluar.textContent = 'Rp ' + formatRupiah(keluar);
+  dashTxCount.textContent = txCount + ' transaksi';
+  dashAvgDaily.textContent = 'Rata-rata Rp ' + formatRupiah(avgDaily) + '/hari';
 
-  const bersih = data.bulanIni?.bersih || 0;
   dashNet.textContent = (bersih >= 0 ? '+' : '-') + 'Rp ' + formatRupiah(Math.abs(bersih));
   dashNet.style.color = bersih >= 0 ? 'var(--accent)' : '#fb7185';
+
+  dashSavingsRate.textContent = rate + '%';
+  dashSavingsRate.style.color = rate >= 20 ? 'var(--accent)' : rate > 0 ? 'var(--gold)' : '#fb7185';
+  dashSavingsHint.textContent = rate >= 20 ? 'Sehat! Pertahankan' : rate > 0 ? 'Bisa ditingkatkan (target ≥ 20%)' : 'Defisit / belum ada pemasukan';
+
+  // Smart Insight otomatis
+  if (masuk === 0 && keluar === 0) {
+    dashInsightText.textContent = 'Belum ada transaksi di periode ini. Klik "+ Catat Transaksi" untuk mulai mencatat.';
+  } else if (keluar > masuk && masuk > 0) {
+    dashInsightText.textContent = `Pengeluaran melebihi pemasukan sebesar Rp ${formatRupiah(keluar - masuk)}. Coba cek kategori terbesar di bawah untuk penghematan.`;
+  } else if (data.kategoriKeluar && data.kategoriKeluar.length) {
+    const top = data.kategoriKeluar[0];
+    const topPct = keluar > 0 ? Math.round((top.total / keluar) * 100) : 0;
+    dashInsightText.textContent = `Pengeluaran terbesar: ${top.kategori} (${topPct}% / Rp ${formatRupiah(top.total)}). Rasio tabungan periode ini ${rate}%.`;
+  } else {
+    dashInsightText.textContent = `Bagus! Pemasukan Rp ${formatRupiah(masuk)} tanpa pengeluaran pada periode ini.`;
+  }
 
   // Piutang
   if (data.piutang && data.piutang.count > 0) {
@@ -415,56 +480,116 @@ function renderDashboard(data) {
     dashPiutangCard.classList.add('hidden');
   }
 
-  // Rekening
+  // Rekening + proporsi %
   if (data.rekening && data.rekening.length) {
     dashRekList.innerHTML = '';
+    const totalPositif = data.rekening.reduce((acc, r) => acc + Math.max(0, Number(r.saldo) || 0), 0) || 1;
     data.rekening.forEach((r) => {
-      const row = document.createElement('div');
-      row.className = 'dash-row';
-      row.innerHTML =
-        `<span class="dash-row-title">${escapeHtml(r.nama)}</span>` +
-        `<span class="dash-row-amt">Rp ${formatRupiah(r.saldo)}</span>`;
-      dashRekList.appendChild(row);
-    });
-  } else {
-    dashRekList.innerHTML = '<div class="dash-empty">Belum ada rekening. Ketik "isi saldo Cash 500000" di Chat.</div>';
-  }
-
-  // Kategori Pengeluaran
-  if (data.kategoriKeluar && data.kategoriKeluar.length) {
-    dashCatBars.innerHTML = '';
-    const maxVal = data.kategoriKeluar[0].total || 1;
-    data.kategoriKeluar.forEach((c) => {
-      const pct = Math.max(4, Math.round((c.total / maxVal) * 100));
-      const item = document.createElement('div');
-      item.className = 'bar-item';
-      item.innerHTML =
-        `<div class="bar-meta"><span>${escapeHtml(c.kategori)}</span><strong>Rp ${formatRupiah(c.total)}</strong></div>` +
-        `<div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>`;
-      dashCatBars.appendChild(item);
-    });
-  } else {
-    dashCatBars.innerHTML = '<div class="dash-empty">Belum ada pengeluaran bulan ini.</div>';
-  }
-
-  // Transaksi Terbaru
-  if (data.transaksiTerbaru && data.transaksiTerbaru.length) {
-    dashRecentList.innerHTML = '';
-    data.transaksiTerbaru.forEach((t) => {
-      const sign = t.tipe === 'Masuk' ? '+' : t.tipe === 'Keluar' ? '-' : '';
+      const pct = Math.max(0, Math.round(((Number(r.saldo) || 0) / totalPositif) * 100));
       const row = document.createElement('div');
       row.className = 'dash-row';
       row.innerHTML =
         `<div class="dash-row-left">` +
-          `<span class="dash-row-title">${escapeHtml(t.kategori)}</span>` +
-          `<span class="dash-row-sub">${escapeHtml(t.tanggal)} • ${escapeHtml(t.rekening)}</span>` +
+          `<span class="dash-row-title">${escapeHtml(r.nama)}</span>` +
+          `<span class="dash-row-sub">${pct}% dari total saldo</span>` +
         `</div>` +
-        `<span class="dash-row-amt ${escapeHtml(t.tipe)}">${sign}Rp ${formatRupiah(t.jumlah)}</span>`;
-      dashRecentList.appendChild(row);
+        `<span class="dash-row-amt">Rp ${formatRupiah(r.saldo)}</span>`;
+      dashRekList.appendChild(row);
     });
   } else {
-    dashRecentList.innerHTML = '<div class="dash-empty">Belum ada transaksi tercatat.</div>';
+    dashRekList.innerHTML = '<div class="dash-empty">Belum ada rekening. Klik "Atur Saldo" untuk mulai.</div>';
   }
+
+  // Kategori Pengeluaran + Donut SVG
+  if (data.kategoriKeluar && data.kategoriKeluar.length) {
+    renderDonutChart(data.kategoriKeluar, keluar);
+    dashCatBars.innerHTML = '';
+    const maxVal = data.kategoriKeluar[0].total || 1;
+    data.kategoriKeluar.forEach((c, idx) => {
+      const pctBar = Math.max(4, Math.round((c.total / maxVal) * 100));
+      const pctTot = keluar > 0 ? Math.round((c.total / keluar) * 100) : 0;
+      const color = CHART_COLORS[idx % CHART_COLORS.length];
+      const item = document.createElement('div');
+      item.className = 'bar-item';
+      item.innerHTML =
+        `<div class="bar-meta"><span>${escapeHtml(c.kategori)} (${pctTot}%)</span><strong>Rp ${formatRupiah(c.total)}</strong></div>` +
+        `<div class="bar-track"><div class="bar-fill" style="width:${pctBar}%;background:${color}"></div></div>`;
+      dashCatBars.appendChild(item);
+    });
+  } else {
+    dashDonutWrap.innerHTML = '';
+    dashCatBars.innerHTML = '<div class="dash-empty">Belum ada pengeluaran pada periode ini.</div>';
+  }
+
+  cachedRecentTx = data.transaksiTerbaru || [];
+  renderFilteredTransactions();
+}
+
+function renderDonutChart(categories, total) {
+  const sum = total || categories.reduce((a, c) => a + c.total, 0) || 1;
+  const r = 46;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+
+  const circles = categories.map((c, i) => {
+    const frac = c.total / sum;
+    const len = frac * circ;
+    const color = CHART_COLORS[i % CHART_COLORS.length];
+    const seg = `<circle cx="66" cy="66" r="${r}" fill="none" stroke="${color}" stroke-width="18" stroke-dasharray="${len.toFixed(1)} ${(circ - len).toFixed(1)}" stroke-dashoffset="${(-offset).toFixed(1)}" transform="rotate(-90 66 66)"/>`;
+    offset += len;
+    return seg;
+  }).join('');
+
+  const legend = categories.slice(0, 5).map((c, i) => {
+    const pct = Math.round((c.total / sum) * 100);
+    const color = CHART_COLORS[i % CHART_COLORS.length];
+    return `<div class="legend-item"><span class="legend-dot" style="background:${color}"></span><span>${escapeHtml(c.kategori)} (${pct}%)</span></div>`;
+  }).join('');
+
+  dashDonutWrap.innerHTML =
+    `<svg class="donut-svg" viewBox="0 0 132 132">` +
+      `<circle cx="66" cy="66" r="${r}" fill="none" stroke="#172033" stroke-width="18"/>` +
+      circles +
+      `<text x="66" y="63" text-anchor="middle" fill="#94a3b8" font-size="9">TOTAL</text>` +
+      `<text x="66" y="77" text-anchor="middle" fill="#f0f6fc" font-size="11" font-weight="700">${formatShortRp(sum)}</text>` +
+    `</svg>` +
+    `<div class="donut-legend">${legend}</div>`;
+}
+
+function renderFilteredTransactions() {
+  const q = (dashSearch?.value || '').trim().toLowerCase();
+  const typeFilter = dashTypeFilter?.value || 'ALL';
+
+  const filtered = cachedRecentTx.filter((t) => {
+    if (typeFilter !== 'ALL' && t.tipe !== typeFilter) return false;
+    if (q && !`${t.kategori} ${t.rekening} ${t.tanggal}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    dashRecentList.innerHTML = '<div class="dash-empty">Tidak ada transaksi yang cocok.</div>';
+    return;
+  }
+
+  dashRecentList.innerHTML = '';
+  filtered.forEach((t) => {
+    const sign = t.tipe === 'Masuk' ? '+' : t.tipe === 'Keluar' ? '-' : '';
+    const row = document.createElement('div');
+    row.className = 'dash-row';
+    row.innerHTML =
+      `<div class="dash-row-left">` +
+        `<span class="dash-row-title">${escapeHtml(t.kategori)}</span>` +
+        `<span class="dash-row-sub">${escapeHtml(t.tanggal)} • ${escapeHtml(t.rekening)}</span>` +
+      `</div>` +
+      `<span class="dash-row-amt ${escapeHtml(t.tipe)}">${sign}Rp ${formatRupiah(t.jumlah)}</span>`;
+    dashRecentList.appendChild(row);
+  });
+}
+
+function formatShortRp(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'jt';
+  if (n >= 1000) return Math.round(n / 1000) + 'rb';
+  return String(n);
 }
 
 // ================================================================

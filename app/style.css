@@ -52,8 +52,9 @@ html, body {
 #app {
   display: flex;
   flex-direction: column;
+  width: 100%;
   height: 100dvh;
-  max-width: 480px;
+  max-width: 1080px;
   margin: 0 auto;
   position: relative;
   background: var(--bg);
@@ -663,9 +664,144 @@ textarea::-webkit-scrollbar { display: none; }
 
 .dash-top-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
 }
+.dash-period-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.period-pill {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  border-radius: 16px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.period-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.dash-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dash-actions-bar {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.dash-action-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-1);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition);
+  text-align: center;
+}
+.dash-action-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.dash-kpi-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.dash-kpi-grid .dash-hero {
+  grid-column: 1 / -1;
+}
+.dash-sub {
+  font-size: 11px;
+  color: var(--text-2);
+  margin-top: 2px;
+}
+.dash-insight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgba(96, 165, 250, 0.08);
+  border: 1px solid rgba(96, 165, 250, 0.3);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-1);
+}
+.insight-icon { font-size: 18px; flex-shrink: 0; }
+.dash-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.donut-svg { width: 132px; height: 132px; flex-shrink: 0; }
+.donut-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dash-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dash-filter-row {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  max-width: 360px;
+}
+.dash-search, .dash-select {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 7px 10px;
+  outline: none;
+}
+.dash-search { flex: 1; min-width: 120px; }
+.dash-search:focus, .dash-select:focus { border-color: var(--accent); }
 .dash-updated {
   font-size: 11.5px;
   color: var(--text-2);
@@ -841,24 +977,31 @@ textarea::-webkit-scrollbar { display: none; }
   padding: 10px 0;
 }
 
-/* ── Responsive (desktop) ─────────────────────────────────────── */
-@media (min-width: 480px) {
+/* ── Responsive (tablet & desktop) ────────────────────────────── */
+@media (min-width: 720px) {
   body {
     background: #080c10;
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: 16px;
   }
   #app {
-    height: min(100dvh, 760px);
+    width: 100%;
+    height: min(94dvh, 860px);
     border-radius: var(--radius-xl);
     border: 1px solid var(--border);
     overflow: hidden;
     box-shadow: 0 24px 80px rgba(0,0,0,.6), 0 0 0 1px rgba(16,185,129,.08);
   }
+  .dash-scroll { padding: 20px 24px; gap: 16px; }
+  .dash-actions-bar { grid-template-columns: repeat(4, 1fr); }
+  .dash-kpi-grid { grid-template-columns: 1.5fr 1fr 1fr 1fr; }
+  .dash-kpi-grid .dash-hero { grid-column: auto; }
+  .dash-two-col { grid-template-columns: 1.25fr 1fr; }
   .dropdown {
     max-width: 240px;
-    right: calc(50% - 240px + 16px);
+    right: max(24px, calc(50% - 540px + 20px));
   }
 }
 

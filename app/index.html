@@ -140,54 +140,100 @@
     <section id="view-dashboard" class="view-pane hidden">
       <div class="dash-scroll" id="dash-content">
         <div class="dash-top-row">
-          <span class="dash-updated" id="dash-updated">Memuat data...</span>
-          <button class="dash-refresh-btn" id="dash-refresh-btn" type="button">&#8635; Refresh</button>
-        </div>
-
-        <div class="dash-hero">
-          <span class="dash-label">TOTAL SALDO</span>
-          <div class="dash-hero-val" id="dash-total-saldo">Rp 0</div>
-          <div class="dash-net-row">
-            <span>Arus Kas Bulan Ini:</span>
-            <strong id="dash-net">Rp 0</strong>
+          <div class="dash-period-pills" role="group" aria-label="Filter periode">
+            <button class="period-pill active" data-period="bulan_ini" type="button">Bulan Ini</button>
+            <button class="period-pill" data-period="bulan_lalu" type="button">Bulan Lalu</button>
+            <button class="period-pill" data-period="minggu_ini" type="button">7 Hari</button>
+            <button class="period-pill" data-period="hari_ini" type="button">Hari Ini</button>
+          </div>
+          <div class="dash-meta-right">
+            <span class="dash-updated" id="dash-updated">Memuat data...</span>
+            <button class="dash-refresh-btn" id="dash-refresh-btn" type="button">&#8635; Refresh</button>
           </div>
         </div>
 
-        <div class="dash-grid-2">
+        <!-- Quick Action Bar -->
+        <div class="dash-actions-bar">
+          <button class="dash-action-btn" data-prefill="" type="button">&#10133; Catat Transaksi</button>
+          <button class="dash-action-btn" data-prefill="transfer " type="button">&#128260; Transfer</button>
+          <button class="dash-action-btn" data-prefill="invoice ke " type="button">&#128220; Buat Invoice</button>
+          <button class="dash-action-btn" data-prefill="isi saldo " type="button">&#128179; Atur Saldo</button>
+        </div>
+
+        <!-- KPI Cards -->
+        <div class="dash-kpi-grid">
+          <div class="dash-hero">
+            <span class="dash-label">TOTAL SALDO SEMUA REKENING</span>
+            <div class="dash-hero-val" id="dash-total-saldo">Rp 0</div>
+            <div class="dash-net-row">
+              <span>Arus Kas Bersih:</span>
+              <strong id="dash-net">Rp 0</strong>
+            </div>
+          </div>
           <div class="dash-card">
             <span class="dash-label">PEMASUKAN</span>
             <div class="dash-val income" id="dash-masuk">Rp 0</div>
+            <span class="dash-sub" id="dash-tx-count">0 transaksi</span>
           </div>
           <div class="dash-card">
             <span class="dash-label">PENGELUARAN</span>
             <div class="dash-val expense" id="dash-keluar">Rp 0</div>
+            <span class="dash-sub" id="dash-avg-daily">Rata-rata Rp 0/hari</span>
+          </div>
+          <div class="dash-card">
+            <span class="dash-label">RASIO TABUNGAN</span>
+            <div class="dash-val" id="dash-savings-rate">0%</div>
+            <span class="dash-sub" id="dash-savings-hint">Target sehat &ge; 20%</span>
           </div>
         </div>
 
+        <!-- Smart Insight Banner -->
+        <div class="dash-insight" id="dash-insight">
+          <span class="insight-icon">&#128161;</span>
+          <span id="dash-insight-text">Catat transaksi pertamamu di tab Catat Chat untuk melihat analisis keuangan otomatis.</span>
+        </div>
+
+        <!-- Piutang Alert -->
         <div class="dash-card dash-piutang hidden" id="dash-piutang-card">
           <div>
-            <span class="dash-label">PIUTANG BELUM LUNAS</span>
+            <span class="dash-label">PIUTANG INVOICE BELUM LUNAS</span>
             <div class="dash-val gold" id="dash-piutang-val">Rp 0</div>
           </div>
           <span class="dash-badge" id="dash-piutang-count">0 invoice</span>
         </div>
 
-        <div class="dash-section">
-          <h3>Saldo Rekening</h3>
-          <div class="dash-list" id="dash-rekening-list">
-            <div class="dash-empty">Belum ada rekening tercatat.</div>
+        <!-- Main 2-Column Section on Desktop -->
+        <div class="dash-two-col">
+          <div class="dash-section">
+            <h3>Pengeluaran per Kategori</h3>
+            <div class="donut-wrap" id="dash-donut-wrap"></div>
+            <div class="dash-bars" id="dash-category-bars">
+              <div class="dash-empty">Belum ada pengeluaran pada periode ini.</div>
+            </div>
+          </div>
+
+          <div class="dash-section">
+            <h3>Saldo Rekening</h3>
+            <div class="dash-list" id="dash-rekening-list">
+              <div class="dash-empty">Belum ada rekening tercatat.</div>
+            </div>
           </div>
         </div>
 
+        <!-- Recent Transactions with Search & Filter -->
         <div class="dash-section">
-          <h3>Pengeluaran per Kategori (Bulan Ini)</h3>
-          <div class="dash-bars" id="dash-category-bars">
-            <div class="dash-empty">Belum ada pengeluaran bulan ini.</div>
+          <div class="dash-section-head">
+            <h3>Riwayat Transaksi Terbaru</h3>
+            <div class="dash-filter-row">
+              <input type="search" id="dash-search" class="dash-search" placeholder="Cari kategori / rekening...">
+              <select id="dash-type-filter" class="dash-select" aria-label="Filter tipe transaksi">
+                <option value="ALL">Semua</option>
+                <option value="Masuk">Masuk</option>
+                <option value="Keluar">Keluar</option>
+                <option value="Transfer">Transfer</option>
+              </select>
+            </div>
           </div>
-        </div>
-
-        <div class="dash-section">
-          <h3>Transaksi Terbaru</h3>
           <div class="dash-list" id="dash-recent-list">
             <div class="dash-empty">Belum ada transaksi.</div>
           </div>
