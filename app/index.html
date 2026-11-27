@@ -20,21 +20,25 @@
   <!-- Setup Modal -->
   <div id="setup-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="setup-title">
     <div class="modal-backdrop"></div>
-    <div class="modal-card">
+    <div class="modal-card setup-card">
       <div class="modal-icon">&#9881;</div>
       <h2 id="setup-title">Koneksi Google Sheets</h2>
-      <p>Masukkan URL Web App Apps Script dan Kode Rahasia (API Secret) untuk menghubungkan aplikasi dengan Sheets kamu.</p>
+      <p>Masukkan URL Web App Apps Script dan Kode Rahasia, lalu tes koneksi untuk memastikan script benar-benar aktif.</p>
       <div class="field-group">
         <label for="script-url-input">URL Google Apps Script</label>
         <input type="url" id="script-url-input" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
-        <span class="field-hint">Apps Script &gt; Deploy &gt; Web App &gt; URL</span>
+        <span class="field-hint" id="url-validation-hint">Harus berakhiran <code>/exec</code> dari menu Deploy &gt; Web App</span>
       </div>
       <div class="field-group">
         <label for="api-secret-input">Kode Rahasia (API Secret)</label>
         <input type="password" id="api-secret-input" placeholder="Sama dengan API_SECRET di Script Properties" autocomplete="off" spellcheck="false">
-        <span class="field-hint">Wajib diisi jika API_SECRET aktif di Apps Script</span>
+        <span class="field-hint">Wajib sama jika API_SECRET aktif di Apps Script</span>
       </div>
-      <button id="save-url-btn" class="btn-primary" disabled>Simpan &amp; Mulai</button>
+      <div id="setup-status-box" class="setup-status hidden" aria-live="polite"></div>
+      <div class="confirm-actions setup-actions">
+        <button id="setup-cancel-btn" class="btn-secondary hidden" type="button">Tutup</button>
+        <button id="save-url-btn" class="btn-primary" type="button" disabled>Tes &amp; Hubungkan</button>
+      </div>
     </div>
   </div>
 
@@ -65,8 +69,9 @@
     <button class="dropdown-item" data-cmd="cek invoice"><span class="di-icon">&#128220;</span> Cek Tagihan Invoice</button>
     <button class="dropdown-item" data-cmd="help"><span class="di-icon">&#10067;</span> Panduan Perintah</button>
     <div class="dropdown-divider"></div>
+    <a class="dropdown-item hidden" id="open-sheet-btn" href="#" target="_blank" rel="noopener noreferrer"><span class="di-icon">&#128196;</span> Buka Google Sheets</a>
     <button class="dropdown-item" id="pin-setting-btn"><span class="di-icon">&#128274;</span> <span id="pin-setting-label">Atur PIN Kunci</span></button>
-    <button class="dropdown-item" id="change-url-btn"><span class="di-icon">&#128279;</span> Pengaturan Koneksi</button>
+    <button class="dropdown-item" id="change-url-btn"><span class="di-icon">&#128279;</span> Cek &amp; Atur Koneksi</button>
     <button class="dropdown-item danger" id="clear-history-btn"><span class="di-icon">&#128465;</span> Hapus Riwayat Chat</button>
   </div>
 
@@ -91,7 +96,7 @@
         <div class="bot-avatar">&#128176;</div>
         <div class="bot-info">
           <span class="bot-name">Keuangan AI</span>
-          <span class="bot-status" id="bot-status">&#9679; Siap</span>
+          <button type="button" class="bot-status status-btn" id="bot-status" title="Klik untuk cek koneksi">&#9679; Memeriksa koneksi...</button>
         </div>
       </div>
       <div class="header-actions">
@@ -139,6 +144,10 @@
     <!-- Dashboard View -->
     <section id="view-dashboard" class="view-pane hidden">
       <div class="dash-scroll" id="dash-content">
+        <div id="dash-conn-alert" class="dash-conn-alert hidden">
+          <div class="dash-conn-msg" id="dash-conn-msg">Belum terhubung ke Apps Script v5.0.</div>
+          <button type="button" class="dash-fix-btn" id="dash-fix-btn">Perbaiki Koneksi</button>
+        </div>
         <div class="dash-top-row">
           <div class="dash-period-pills" role="group" aria-label="Filter periode">
             <button class="period-pill active" data-period="bulan_ini" type="button">Bulan Ini</button>

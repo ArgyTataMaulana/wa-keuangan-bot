@@ -32,8 +32,17 @@ const CONFIG = {
 };
 
 // ============================================================================
-// ENTRY POINT: WEBHOOK POST
+// ENTRY POINT: GET (CEK STATUS DEPLOY DI BROWSER) & POST (WEBHOOK)
 // ============================================================================
+function doGet() {
+  return respondJson_({
+    ok: true,
+    service: 'Keuangan AI Finance Engine',
+    version: '5.0',
+    message: 'Web App aktif! Masukkan URL ini ke aplikasi PWA atau Bot WhatsApp.',
+  });
+}
+
 function doPost(e) {
   let pesan = '';
   let session = 'pwa-session';
@@ -48,14 +57,28 @@ function doPost(e) {
     const data = safeParseJson_(e.postData.contents);
     if (!data) return respond_('Format JSON tidak valid.');
 
+    const isJsonAction = data.action === 'health_check' || data.action === 'dashboard_data';
+
     // Verifikasi API_SECRET jika diset di Script Properties
     const expectedSecret = getOptionalProp_('API_SECRET');
     if (expectedSecret && !constantTimeEqual_(String(data.secret || ''), expectedSecret)) {
+      if (isJsonAction) {
+        return respondJson_({
+          ok: false,
+          code: 'INVALID_SECRET',
+          error: 'Kode Rahasia (API Secret) tidak cocok dengan Script Properties.',
+        });
+      }
       return respond_('🔒 Akses ditolak: Kode Rahasia (API Secret) tidak cocok.');
     }
 
     session = sanitizeLabel_(data.session || session);
     from = sanitizeLabel_(data.from || from);
+
+    // Endpoint Verifikasi Koneksi untuk PWA Setup & Status Indicator
+    if (data.action === 'health_check') {
+      return respondJson_(buildHealthCheck_());
+    }
 
     // Endpoint JSON khusus untuk Dashboard Visual di PWA
     if (data.action === 'dashboard_data') {
@@ -711,8 +734,40 @@ function validateAIResult_(ai) {
 }
 
 // ============================================================================
-// DASHBOARD DATA (JSON UNTUK PWA) & SHEET DASHBOARD
+// HEALTH CHECK & DASHBOARD DATA (JSON UNTUK PWA) & SHEET DASHBOARD
 // ============================================================================
+function buildHealthCheck_() {
+  const result = {
+    ok: true,
+    version: '5.0',
+    spreadsheetName: '',
+    spreadsheetUrl: '',
+    checks: {
+      spreadsheet: false,
+      groqKey: Boolean(getOptionalProp_('GROQ_API_KEY')),
+      apiSecret: Boolean(getOptionalProp_('API_SECRET')),
+      sheetsReady: false,
+    },
+    checkedAt: Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'HH:mm:ss'),
+  };
+
+  try {
+    const ss = getSpreadsheet_();
+    result.checks.spreadsheet = true;
+    result.spreadsheetName = ss.getName();
+    result.spreadsheetUrl = ss.getUrl();
+    result.checks.sheetsReady = Boolean(
+      ss.getSheetByName(CONFIG.SHEET_TRANSAKSI) && ss.getSheetByName(CONFIG.SHEET_REKENING)
+    );
+  } catch (err) {
+    result.ok = false;
+    result.code = 'SPREADSHEET_ERROR';
+    result.error = err.message;
+  }
+
+  return result;
+}
+
 function buildDashboardData_(ss, period) {
   const now = new Date();
   const mode = ['hari_ini', 'minggu_ini', 'bulan_ini', 'bulan_lalu'].includes(period) ? period : 'bulan_ini';

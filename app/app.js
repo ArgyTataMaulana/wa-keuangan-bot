@@ -16,7 +16,14 @@ const MAX_HISTORY  = 100;
 const setupModal       = document.getElementById('setup-modal');
 const scriptInput      = document.getElementById('script-url-input');
 const secretInput      = document.getElementById('api-secret-input');
+const urlHint          = document.getElementById('url-validation-hint');
+const setupStatusBox   = document.getElementById('setup-status-box');
+const setupCancelBtn   = document.getElementById('setup-cancel-btn');
 const saveUrlBtn       = document.getElementById('save-url-btn');
+const openSheetBtn     = document.getElementById('open-sheet-btn');
+const dashConnAlert    = document.getElementById('dash-conn-alert');
+const dashConnMsg      = document.getElementById('dash-conn-msg');
+const dashFixBtn       = document.getElementById('dash-fix-btn');
 const pinModal         = document.getElementById('pin-modal');
 const pinTitle         = document.getElementById('pin-title');
 const pinDesc          = document.getElementById('pin-desc');
@@ -82,6 +89,9 @@ let pinMode          = 'unlock'; // 'unlock' | 'set' | 'remove'
 let dashboardLoaded  = false;
 let currentPeriod    = 'bulan_ini';
 let cachedRecentTx   = [];
+let connectionState  = { connected: false, sheetName: '', sheetUrl: '' };
+
+const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(\?.*)?$/;
 
 const CHART_COLORS = ['#10b981', '#60a5fa', '#fb7185', '#f59e0b', '#a78bfa', '#2dd4bf'];
 
@@ -138,7 +148,116 @@ function bootWorkspace() {
     if (scriptUrl) showWelcome();
   }
   if (!scriptUrl) {
-    showSetupModal();
+    setStatus('● Belum terhubung', 'error');
+    showSetupModal(false);
+  } else {
+    verifySavedConnection();
+  }
+}
+
+function validateScriptUrlFormat(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return { ok: false, msg: 'Masukkan URL Web App Google Apps Script kamu.' };
+  if (val.includes('docs.google.com/spreadsheets')) {
+    return { ok: false, msg: 'Ini URL Google Sheets, bukan URL Web App. Ambil dari Apps Script > Deploy > Web App.' };
+  }
+  if (val.endsWith('/dev')) {
+    return { ok: false, msg: 'URL berakhiran /dev adalah link uji coba. Gunakan URL Web App berakhiran /exec.' };
+  }
+  if (val.includes('/edit')) {
+    return { ok: false, msg: 'Ini URL editor Apps Script. Klik Deploy > New deployment > Web App lalu salin URL /exec.' };
+  }
+  if (!APPS_SCRIPT_URL_RE.test(val)) {
+    return { ok: false, msg: 'Format URL harus: https://script.google.com/macros/s/.../exec' };
+  }
+  return { ok: true, msg: 'Format URL valid — klik "Tes & Hubungkan" untuk verifikasi.' };
+}
+
+async function pingAppsScript(url, secret) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      body: JSON.stringify({
+        action: 'health_check',
+        secret: secret || '',
+        from: 'pwa-healthcheck',
+        session: 'keuangan-pwa',
+      }),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      return { ok: false, error: `Server mengembalikan HTTP ${res.status}. Pastikan Web App aktif.` };
+    }
+    if (text.trim().startsWith('<')) {
+      return {
+        ok: false,
+        error: 'Apps Script meminta login Google. Pastikan saat Deploy Web App, akses dipilih "Anyone" (Siapa saja).',
+      };
+    }
+    let json;
+    try { json = JSON.parse(text); } catch (_) {
+      if (text.includes('Pesan kosong')) {
+        return {
+          ok: false,
+          error: 'Apps Script masih memakai versi lama (v4.2). Salin FinanceEngine-v5.0.gs lalu Deploy > Manage deployments > Edit > New version.',
+        };
+      }
+      if (text.includes('Akses ditolak')) {
+        return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok dengan Script Properties.' };
+      }
+      return { ok: false, error: 'Respons tidak dikenali dari Apps Script: ' + text.slice(0, 120) };
+    }
+    return json;
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      return { ok: false, error: 'Timeout (15 detik) — Google Apps Script tidak merespons. Coba lagi.' };
+    }
+    if (!navigator.onLine) {
+      return { ok: false, error: 'Tidak ada koneksi internet di perangkatmu.' };
+    }
+    return {
+      ok: false,
+      error: 'Gagal menghubungi URL Web App. Pastikan URL benar dan akses Deploy adalah "Anyone".',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifySavedConnection() {
+  setStatus('● Memeriksa koneksi...', 'loading');
+  const res = await pingAppsScript(scriptUrl, apiSecret);
+  if (res && res.ok) {
+    applyConnectedState(res);
+    if (!res.checks?.groqKey) {
+      setStatus('● Terhubung (Groq Key belum diset!)', 'error');
+    } else {
+      setStatus(`● Terhubung · ${res.spreadsheetName || 'Sheets'}`, '');
+    }
+    dashConnAlert?.classList.add('hidden');
+  } else {
+    connectionState = { connected: false, sheetName: '', sheetUrl: '' };
+    openSheetBtn?.classList.add('hidden');
+    setStatus('● Koneksi bermasalah (klik cek)', 'error');
+    if (dashConnAlert && dashConnMsg) {
+      dashConnMsg.textContent = res?.error || 'Tidak dapat terhubung ke Apps Script.';
+      dashConnAlert.classList.remove('hidden');
+    }
+  }
+}
+
+function applyConnectedState(res) {
+  connectionState = {
+    connected: true,
+    sheetName: res.spreadsheetName || 'Google Sheets',
+    sheetUrl: res.spreadsheetUrl || '',
+  };
+  if (openSheetBtn && connectionState.sheetUrl) {
+    openSheetBtn.href = connectionState.sheetUrl;
+    openSheetBtn.classList.remove('hidden');
   }
 }
 
@@ -276,9 +395,7 @@ function toggleRecording() {
 // ================================================================
 function bindEvents() {
   // Setup modal
-  scriptInput.addEventListener('input', () => {
-    saveUrlBtn.disabled = !scriptInput.value.trim().includes('script.google.com');
-  });
+  scriptInput.addEventListener('input', updateSetupUrlValidation);
   scriptInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') secretInput.focus();
   });
@@ -286,6 +403,9 @@ function bindEvents() {
     if (e.key === 'Enter' && !saveUrlBtn.disabled) saveScriptUrl();
   });
   saveUrlBtn.addEventListener('click', saveScriptUrl);
+  setupCancelBtn?.addEventListener('click', () => setupModal.classList.add('hidden'));
+  botStatus.addEventListener('click', () => showSetupModal(true));
+  dashFixBtn?.addEventListener('click', () => showSetupModal(true));
 
   // PIN modal
   pinSubmitBtn.addEventListener('click', handlePinSubmit);
@@ -425,12 +545,19 @@ async function loadDashboard(showLoading = true) {
       }
       throw new Error(text || 'Respons bukan JSON valid');
     }
-    if (!data || !data.ok) throw new Error('Gagal memuat data dashboard.');
+    if (!data || !data.ok) {
+      throw new Error(data?.error || 'Gagal memuat data dashboard.');
+    }
 
+    dashConnAlert?.classList.add('hidden');
     renderDashboard(data);
     dashboardLoaded = true;
   } catch (err) {
-    dashUpdated.textContent = '⚠️ ' + err.message;
+    dashUpdated.textContent = '⚠️ Gagal memuat';
+    if (dashConnAlert && dashConnMsg) {
+      dashConnMsg.textContent = err.message;
+      dashConnAlert.classList.remove('hidden');
+    }
   } finally {
     dashRefreshBtn.disabled = false;
   }
@@ -632,26 +759,95 @@ function showSafetyNotice(message) {
   scrollToBottom();
 }
 
+function updateSetupUrlValidation() {
+  const check = validateScriptUrlFormat(scriptInput.value);
+  saveUrlBtn.disabled = !check.ok;
+  urlHint.textContent = check.msg;
+  urlHint.className = 'field-hint ' + (scriptInput.value.trim() ? (check.ok ? 'ok' : 'error') : '');
+}
+
 function showSetupModal(editing = false) {
-  if (editing) {
-    scriptInput.value = scriptUrl;
-    secretInput.value = apiSecret;
-    saveUrlBtn.disabled = !scriptUrl.includes('script.google.com');
-  }
+  scriptInput.value = editing ? scriptUrl : (scriptInput.value || '');
+  secretInput.value = editing ? apiSecret : (secretInput.value || '');
+  setupCancelBtn?.classList.toggle('hidden', !scriptUrl);
+  setupStatusBox.classList.add('hidden');
+  setupStatusBox.className = 'setup-status hidden';
+  saveUrlBtn.textContent = 'Tes & Hubungkan';
+  updateSetupUrlValidation();
   setupModal.classList.remove('hidden');
   setTimeout(() => scriptInput.focus(), 200);
 }
 
-function saveScriptUrl() {
-  const val = scriptInput.value.trim();
-  if (!val) return;
-  scriptUrl = val;
-  apiSecret = secretInput.value.trim();
+async function saveScriptUrl() {
+  const urlVal = scriptInput.value.trim();
+  const secretVal = secretInput.value.trim();
+  const format = validateScriptUrlFormat(urlVal);
+  if (!format.ok) {
+    updateSetupUrlValidation();
+    return;
+  }
+
+  saveUrlBtn.disabled = true;
+  saveUrlBtn.textContent = 'Menguji koneksi...';
+  setupStatusBox.className = 'setup-status loading';
+  setupStatusBox.innerHTML = '⏳ Menghubungi Google Apps Script & memverifikasi pengaturan...';
+
+  const res = await pingAppsScript(urlVal, secretVal);
+
+  if (!res || !res.ok) {
+    setupStatusBox.className = 'setup-status error';
+    setupStatusBox.innerHTML =
+      `<strong>❌ Koneksi Gagal</strong><br>${escapeHtml(res?.error || 'Tidak dapat terhubung ke Apps Script.')}`;
+    saveUrlBtn.disabled = false;
+    saveUrlBtn.textContent = 'Coba Tes Lagi';
+    return;
+  }
+
+  // Simpan hanya setelah verifikasi benar-benar berhasil
+  scriptUrl = urlVal;
+  apiSecret = secretVal;
   localStorage.setItem(KEY_URL, scriptUrl);
   localStorage.setItem(KEY_SECRET, apiSecret);
-  setupModal.classList.add('hidden');
+  applyConnectedState(res);
   dashboardLoaded = false;
+
+  const c = res.checks || {};
+  const listHtml =
+    `<ul class="setup-check-list">` +
+      `<li>✅ Engine aktif (v${escapeHtml(res.version || '5.0')})</li>` +
+      `<li>✅ Spreadsheet: <strong>${escapeHtml(res.spreadsheetName || 'Terhubung')}</strong></li>` +
+      `<li>${c.groqKey ? '✅ GROQ_API_KEY terpasang' : '⚠️ <strong>GROQ_API_KEY belum diset</strong> di Script Properties'}</li>` +
+      `<li>${c.apiSecret ? '✅ API_SECRET aktif (aman)' : '⚠️ API_SECRET belum diset (disarankan isi di Script Properties)'}</li>` +
+      `<li>${c.sheetsReady ? '✅ Sheet Transaksi & Rekening siap' : 'ℹ️ Jalankan setupAwal() atau kirim transaksi pertama untuk membuat sheet'}</li>` +
+    `</ul>`;
+
+  setupStatusBox.className = 'setup-status success';
+  setupStatusBox.innerHTML = `<strong>✅ Koneksi Terverifikasi!</strong>${listHtml}`;
+  setStatus(c.groqKey ? `● Terhubung · ${res.spreadsheetName}` : '● Terhubung (Groq Key belum diset!)', c.groqKey ? '' : 'error');
+  dashConnAlert?.classList.add('hidden');
+
+  saveUrlBtn.textContent = 'Tersambung ✓';
+  setupCancelBtn?.classList.remove('hidden');
+
   if (!chatArea.querySelector('.msg-row, .welcome-card')) showWelcome();
+  addBubble(
+    `✅ *Koneksi Terverifikasi!*\n---\nSpreadsheet: ${res.spreadsheetName}\nEngine: v${res.version || '5.0'}\nGroq AI: ${c.groqKey ? 'Aktif' : 'Belum diset'}\nKeamanan Secret: ${c.apiSecret ? 'Aktif' : 'Belum diset'}`,
+    'bot'
+  );
+  scrollToBottom();
+
+  // Tutup otomatis jika semua komponen inti (termasuk Groq Key) sudah siap
+  if (c.groqKey) {
+    setTimeout(() => {
+      setupModal.classList.add('hidden');
+      saveUrlBtn.disabled = false;
+      saveUrlBtn.textContent = 'Tes & Hubungkan';
+      if (!viewDashboard.classList.contains('hidden')) loadDashboard(true);
+    }, 1500);
+  } else {
+    saveUrlBtn.disabled = false;
+    saveUrlBtn.textContent = 'Tes Ulang';
+  }
 }
 
 // ================================================================
@@ -719,7 +915,7 @@ async function sendMessage(text) {
     hideTyping();
     addBubble(balasan || '✅ Tercatat!', 'bot');
     saveToHistory({ role: 'bot', text: balasan || '✅ Tercatat!', time: Date.now() });
-    setStatus('● Siap', '');
+    restoreIdleStatus();
     dashboardLoaded = false; // refresh otomatis saat buka tab Dashboard
   } catch (err) {
     hideTyping();
@@ -737,8 +933,8 @@ async function sendMessage(text) {
       errMsg = `❌ Error: ${err.message}`;
     }
     addBubble(errMsg, 'bot');
-    setStatus('● Error', 'error');
-    setTimeout(() => setStatus('● Siap', ''), 3000);
+    setStatus('● Error koneksi (klik cek)', 'error');
+    setTimeout(restoreIdleStatus, 3500);
   }
 
   isSending = false;
@@ -838,7 +1034,17 @@ function scrollToBottom() {
 
 function setStatus(text, cls) {
   botStatus.textContent = text;
-  botStatus.className = 'bot-status ' + (cls || '');
+  botStatus.className = 'bot-status status-btn ' + (cls || '');
+}
+
+function restoreIdleStatus() {
+  if (connectionState.connected) {
+    setStatus(`● Terhubung · ${connectionState.sheetName}`, '');
+  } else if (scriptUrl) {
+    setStatus('● Koneksi bermasalah (klik cek)', 'error');
+  } else {
+    setStatus('● Belum terhubung', 'error');
+  }
 }
 
 function autoResize(el) {
