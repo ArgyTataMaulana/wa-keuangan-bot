@@ -60,7 +60,7 @@ function doPost(e) {
     // Endpoint JSON khusus untuk Dashboard Visual di PWA
     if (data.action === 'dashboard_data') {
       lock.waitLock(15000);
-      const ss = SpreadsheetApp.openById(getProp_('SPREADSHEET_ID'));
+      const ss = getSpreadsheet_();
       return respondJson_(buildDashboardData_(ss));
     }
 
@@ -69,7 +69,7 @@ function doPost(e) {
     pesan = checked.value;
 
     lock.waitLock(15000);
-    const ss = SpreadsheetApp.openById(getProp_('SPREADSHEET_ID'));
+    const ss = getSpreadsheet_();
     const command = pesan.toLowerCase();
 
     // Routing perintah deterministik (tanpa biaya AI)
@@ -942,6 +942,14 @@ function getOrCreateDriveFolder_(name) {
   return folders.hasNext() ? folders.next() : DriveApp.createFolder(name);
 }
 
+function getSpreadsheet_() {
+  const id = getOptionalProp_('SPREADSHEET_ID');
+  if (id) return SpreadsheetApp.openById(id);
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  throw new Error("Script Property 'SPREADSHEET_ID' belum diset!");
+}
+
 function getProp_(key) {
   const v = PropertiesService.getScriptProperties().getProperty(key);
   if (!v) throw new Error("Script Property '" + key + "' belum diset!");
@@ -1002,7 +1010,7 @@ function respondJson_(obj) {
 function logErrorToSheet_(err, pesan, session, from) {
   try {
     const s = getOrCreateSheet_(
-      SpreadsheetApp.openById(getProp_('SPREADSHEET_ID')),
+      getSpreadsheet_(),
       'ErrorLog',
       ['Timestamp', 'Session', 'From', 'Pesan', 'Error']
     );
@@ -1036,7 +1044,7 @@ function getHelpText_() {
 // ============================================================================
 function setupAwal() {
   Logger.log('1/4 Membuka Spreadsheet...');
-  const ss = SpreadsheetApp.openById(getProp_('SPREADSHEET_ID'));
+  const ss = getSpreadsheet_();
 
   Logger.log('2/4 Menyiapkan sheet Transaksi, Rekening, Invoice...');
   getOrCreateSheet_(ss, CONFIG.SHEET_TRANSAKSI, [
