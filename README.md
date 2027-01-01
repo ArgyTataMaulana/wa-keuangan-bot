@@ -1,6 +1,6 @@
 # WA Keuangan Bot (Keuangan AI v5.0)
 
-Automated personal and business finance tracker powered by WhatsApp chat/voice messages, Groq AI, Google Apps Script, and Google Sheets — complete with an interactive web dashboard and automatic PDF invoices stored in Google Drive.
+Automated personal and business finance tracker powered by WhatsApp chat/voice messages, Groq AI, Google Apps Script, and Google Sheets, complete with an interactive web dashboard and automatic PDF invoices stored in Google Drive.
 
 <!-- Replace with actual screenshots once uploaded to docs/ or GitHub -->
 <!-- ![Dashboard Preview](docs/dashboard-preview.png) -->
