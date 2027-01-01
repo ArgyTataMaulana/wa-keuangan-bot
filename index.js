@@ -95,6 +95,10 @@ async function kirimKeGoogleScript(pesan, from, sessionName) {
       ? response.data
       : JSON.stringify(response.data);
 
+    if (balasan.trim().startsWith('<')) {
+      return '⚠️ Akses Web App Apps Script masih terkunci. Pastikan Deploy Web App menggunakan akses "Anyone".';
+    }
+
     return balasan || '✅ Tercatat!';
 
   } catch (err) {
@@ -208,6 +212,9 @@ async function startBot() {
         msg.message?.extendedTextMessage?.text ||
         msg.message?.imageMessage?.caption ||
         '';
+
+      // Abaikan pesan non-teks (stiker, reaksi, gambar tanpa caption, protocol message)
+      if (!pesan.trim()) continue;
 
       const hasilSanitasi = sanitasiPesan(pesan);
       if (hasilSanitasi.error) {
