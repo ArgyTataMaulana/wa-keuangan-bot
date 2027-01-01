@@ -2,7 +2,7 @@
    SERVICE WORKER — Keuangan AI PWA v5
    ================================================================ */
 
-const CACHE_NAME = 'keuangan-ai-v5';
+const CACHE_NAME = 'keuangan-ai-v5.1';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -31,8 +31,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
-  // Selalu bypass untuk Google Apps Script API calls
-  if (url.hostname.includes('script.google.com') || e.request.method !== 'GET') {
+  // Selalu bypass untuk Google Apps Script API calls dan non-HTTP(S) schemes
+  if (!url.protocol.startsWith('http') || url.hostname.includes('script.google.com') || e.request.method !== 'GET') {
     return;
   }
 
