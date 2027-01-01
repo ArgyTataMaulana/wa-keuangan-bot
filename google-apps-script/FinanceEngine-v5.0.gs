@@ -47,6 +47,7 @@ function doPost(e) {
   let pesan = '';
   let session = 'pwa-session';
   let from = 'user';
+  let isJsonAction = false;
   const lock = LockService.getScriptLock();
 
   try {
@@ -57,7 +58,7 @@ function doPost(e) {
     const data = safeParseJson_(e.postData.contents);
     if (!data) return respond_('Format JSON tidak valid.');
 
-    const isJsonAction = data.action === 'health_check' || data.action === 'dashboard_data';
+    isJsonAction = data.action === 'health_check' || data.action === 'dashboard_data';
 
     // Verifikasi API_SECRET jika diset di Script Properties
     const expectedSecret = getOptionalProp_('API_SECRET');
@@ -145,6 +146,9 @@ function doPost(e) {
     return respond_('Permintaan tidak dapat diproses.');
   } catch (err) {
     logErrorToSheet_(err, pesan, session, from);
+    if (isJsonAction) {
+      return respondJson_({ ok: false, code: 'SERVER_ERROR', error: err.message });
+    }
     return respond_('Terjadi kesalahan: ' + err.message);
   } finally {
     try { lock.releaseLock(); } catch (_) {}
@@ -187,14 +191,16 @@ function handleBatchTransaksi_(ss, session, from, pesan, items) {
     const rek = it.rek || CONFIG.DEFAULT_REKENING;
     appendTransaksiRow_(ss, session, from, pesan, it);
     updateRekeningBalance_(ss, rek, it.amt, it.type);
-    touchedAccounts[rek] = true;
+    const rekKey = rek.toLowerCase();
+    if (!touchedAccounts[rekKey]) touchedAccounts[rekKey] = rek;
     const sign = it.type === 'Masuk' ? '+' : '-';
     lines.push((items.length > 1 ? (i + 1) + '. ' : '') + it.cat + ' (' + rek + '): ' + sign + 'Rp ' + formatRupiah_(it.amt));
   }
 
   SpreadsheetApp.flush();
 
-  const saldoLines = Object.keys(touchedAccounts).map(function (rek) {
+  const saldoLines = Object.keys(touchedAccounts).map(function (rekKey) {
+    const rek = touchedAccounts[rekKey];
     return 'Sisa Saldo ' + rek + ': Rp ' + formatRupiah_(getSingleBalance_(ss, rek));
   });
 
@@ -209,7 +215,7 @@ function handleBatchTransaksi_(ss, session, from, pesan, items) {
 // HANDLER: TRANSFER ANTAR REKENING
 // ============================================================================
 function parseDirectTransfer_(pesan) {
-  const m = pesan.match(/^(?:transfer|tf|pindah(?:kan)?)\s+([0-9.,]+(?:\s*(?:jt|juta|rb|ribu|k))?)\s+(?:dari\s+)?([a-zA-Z0-9\s]+?)\s+(?:ke|->)\s+([a-zA-Z0-9\s]+)$/i);
+  const m = pesan.match(/^(?:transfer|tf|pindah(?:kan)?)\s+(?:rp\.?\s*)?([0-9.,]+(?:\s*(?:jt|juta|rb|ribu|k))?)\s+(?:dari\s+)?([a-zA-Z0-9\s]+?)\s+(?:ke|->)\s+([a-zA-Z0-9\s]+)$/i);
   if (!m) return null;
   const amt = parseAngka_(m[1].replace(/\s+/g, ''));
   const fromRek = sanitizeLabel_(m[2]);
@@ -339,13 +345,14 @@ function handleRedo_(ss) {
 // HANDLER: SALDO & REKENING
 // ============================================================================
 function handleSetSaldoAwal_(ss, pesan) {
-  const parts = pesan.toLowerCase().replace(/^(isi saldo|saldo awal|set saldo)/, '').trim().split(/\s+/);
-  if (parts.length < 2) {
+  const body = pesan.trim().replace(/^(?:isi saldo|saldo awal|set saldo)\b/i, '').trim();
+  const m = body.match(/^(.+?)\s+(?:rp\.?\s*)?(-?[0-9.,]+(?:\s*(?:jt|juta|rb|ribu|k))?)$/i);
+  if (!m) {
     return 'Format: *isi saldo [rekening] [jumlah]*\nContoh: isi saldo BCA 3000000';
   }
-  const amount = parseAngka_(parts.pop());
-  const account = sanitizeLabel_(parts.join(' '));
-  if (!amount || amount > CONFIG.MAX_AMOUNT) return 'Jumlah tidak valid.';
+  const account = sanitizeLabel_(m[1]);
+  const amount = parseAngka_(m[2]);
+  if (!account || !amount || amount <= 0 || amount > CONFIG.MAX_AMOUNT) return 'Jumlah tidak valid.';
 
   const sheet = getOrCreateSheet_(ss, CONFIG.SHEET_REKENING, ['Rekening', 'Saldo']);
   const data = sheet.getDataRange().getValues();
@@ -353,13 +360,14 @@ function handleSetSaldoAwal_(ss, pesan) {
     return i > 0 && String(r[0]).toLowerCase() === account.toLowerCase();
   });
 
+  const displayName = capitalize_(account);
   if (found > 0) {
     sheet.getRange(found + 1, 2).setValue(amount);
   } else {
-    sheet.appendRow([safeCellValue_(capitalize_(account)), amount]);
+    sheet.appendRow([safeCellValue_(displayName), amount]);
   }
 
-  return 'Saldo *' + capitalize_(account) + '* berhasil diatur: Rp ' + formatRupiah_(amount);
+  return 'Saldo *' + displayName + '* berhasil diatur: Rp ' + formatRupiah_(amount);
 }
 
 function handleSaldo_(ss, pesan) {
@@ -392,25 +400,19 @@ function handleLaporan_(ss, pesan) {
 
   const now = new Date();
   const periodRaw = pesan.toLowerCase().replace(/^laporan/, '').trim() || 'bulan ini';
-
-  const todayStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'dd/MM/yyyy');
-  const thisMonthStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'MM/yyyy');
-  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMonthStr = Utilities.formatDate(prevMonthDate, CONFIG.TIMEZONE, 'MM/yyyy');
-  const sevenDaysAgo = new Date(now.getTime() - 6 * 86400000);
-  sevenDaysAgo.setHours(0, 0, 0, 0);
+  const cal = getZonedCalendar_(now);
 
   let labelPeriode = 'BULAN INI';
   let mode = 'bulan_ini';
-  if (periodRaw.includes('hari')) {
-    mode = 'hari_ini';
-    labelPeriode = 'HARI INI';
-  } else if (periodRaw.includes('minggu')) {
+  if (periodRaw.includes('7 hari') || periodRaw.includes('minggu')) {
     mode = 'minggu_ini';
     labelPeriode = '7 HARI TERAKHIR';
+  } else if (periodRaw.includes('hari')) {
+    mode = 'hari_ini';
+    labelPeriode = 'HARI INI';
   } else if (periodRaw.includes('lalu') || periodRaw.includes('kemarin')) {
     mode = 'bulan_lalu';
-    labelPeriode = 'BULAN LALU (' + prevMonthStr + ')';
+    labelPeriode = 'BULAN LALU (' + cal.prevMonthStr + ')';
   }
 
   let masuk = 0;
@@ -420,20 +422,20 @@ function handleLaporan_(ss, pesan) {
 
   sheet.getDataRange().getValues().slice(1).forEach(function (r) {
     if (!isActiveTransaction_(r)) return;
-    const ts = String(r[0] || '');
+    const ts = formatTimestampCell_(r[0]);
     const type = String(r[6] || '');
     if (type !== 'Masuk' && type !== 'Keluar') return;
 
     let match = false;
     if (mode === 'hari_ini') {
-      match = ts.substring(0, 10) === todayStr;
+      match = ts.substring(0, 10) === cal.todayStr;
     } else if (mode === 'bulan_ini') {
-      match = ts.substring(3, 10) === thisMonthStr;
+      match = ts.substring(3, 10) === cal.thisMonthStr;
     } else if (mode === 'bulan_lalu') {
-      match = ts.substring(3, 10) === prevMonthStr;
+      match = ts.substring(3, 10) === cal.prevMonthStr;
     } else if (mode === 'minggu_ini') {
       const parsed = parseIdDate_(ts);
-      match = parsed && parsed >= sevenDaysAgo;
+      match = parsed && parsed >= cal.sevenDaysAgo && parsed <= cal.todayEnd;
     }
 
     if (!match) return;
@@ -596,7 +598,7 @@ function handlePelunasanInvoice_(ss, pesan) {
   const row = sheet.getRange(rowNumber + 1, 1, 1, 9).getValues()[0];
   if (String(row[6]) === 'PAID') return 'Invoice ini sudah lunas.';
 
-  const account = sanitizeLabel_(parts[2] || CONFIG.DEFAULT_REKENING);
+  const account = sanitizeLabel_(parts.slice(2).join(' ') || CONFIG.DEFAULT_REKENING);
   const amount = Number(row[4]) || 0;
 
   sheet.getRange(rowNumber + 1, 7, 1, 3).setValues([[
@@ -627,7 +629,7 @@ function handleCekInvoice_(ss) {
     if (String(r[6]) === 'UNPAID') {
       total += Number(r[4]) || 0;
       const pdf = r[9] && String(r[9]).startsWith('http') ? '\nPDF: ' + r[9] : '';
-      items.push(r[0] + ' - ' + r[2] + '\nRp ' + formatRupiah_(r[4]) + ' (Tempo: ' + r[5] + ')' + pdf);
+      items.push(r[0] + ' - ' + r[2] + '\nRp ' + formatRupiah_(r[4]) + ' (Tempo: ' + formatDateCell_(r[5]) + ')' + pdf);
     }
   });
 
@@ -771,12 +773,7 @@ function buildHealthCheck_() {
 function buildDashboardData_(ss, period) {
   const now = new Date();
   const mode = ['hari_ini', 'minggu_ini', 'bulan_ini', 'bulan_lalu'].includes(period) ? period : 'bulan_ini';
-  const todayStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'dd/MM/yyyy');
-  const monthStr = Utilities.formatDate(now, CONFIG.TIMEZONE, 'MM/yyyy');
-  const prevMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const prevMonthStr = Utilities.formatDate(prevMonthDate, CONFIG.TIMEZONE, 'MM/yyyy');
-  const sevenDaysAgo = new Date(now.getTime() - 6 * 86400000);
-  sevenDaysAgo.setHours(0, 0, 0, 0);
+  const cal = getZonedCalendar_(now);
 
   const tr = ss.getSheetByName(CONFIG.SHEET_TRANSAKSI);
   const rek = ss.getSheetByName(CONFIG.SHEET_REKENING);
@@ -801,19 +798,19 @@ function buildDashboardData_(ss, period) {
     const rows = tr.getDataRange().getValues().slice(1);
     rows.forEach(function (r) {
       if (!isActiveTransaction_(r)) return;
-      const ts = String(r[0] || '');
+      const ts = formatTimestampCell_(r[0]);
       const cat = String(r[4] || 'Lainnya');
       const amt = Number(r[5]) || 0;
       const type = String(r[6] || '');
       const account = String(r[7] || CONFIG.DEFAULT_REKENING);
 
       let inPeriod = false;
-      if (mode === 'hari_ini') inPeriod = ts.substring(0, 10) === todayStr;
-      else if (mode === 'bulan_ini') inPeriod = ts.substring(3, 10) === monthStr;
-      else if (mode === 'bulan_lalu') inPeriod = ts.substring(3, 10) === prevMonthStr;
+      if (mode === 'hari_ini') inPeriod = ts.substring(0, 10) === cal.todayStr;
+      else if (mode === 'bulan_ini') inPeriod = ts.substring(3, 10) === cal.thisMonthStr;
+      else if (mode === 'bulan_lalu') inPeriod = ts.substring(3, 10) === cal.prevMonthStr;
       else if (mode === 'minggu_ini') {
         const parsed = parseIdDate_(ts);
-        inPeriod = parsed && parsed >= sevenDaysAgo;
+        inPeriod = parsed && parsed >= cal.sevenDaysAgo && parsed <= cal.todayEnd;
       }
 
       if (inPeriod) {
@@ -845,8 +842,8 @@ function buildDashboardData_(ss, period) {
   }
 
   const daysDivisor = mode === 'hari_ini' ? 1 : mode === 'minggu_ini' ? 7 : mode === 'bulan_lalu'
-    ? new Date(now.getFullYear(), now.getMonth(), 0).getDate()
-    : Math.max(1, now.getDate());
+    ? cal.prevMonthDays
+    : Math.max(1, cal.day);
   const savingsRate = masuk > 0 ? Math.round(((masuk - keluar) / masuk) * 100) : 0;
 
   return {
@@ -1010,13 +1007,92 @@ function constantTimeEqual_(a, b) {
 }
 
 function parseAngka_(x) {
-  x = String(x || '').toLowerCase().replace(/\./g, '').replace(/,/g, '.');
-  if (/(jt|juta)$/.test(x)) return Math.round(parseFloat(x) * 1000000) || 0;
-  if (/(rb|ribu|k)$/.test(x)) return Math.round(parseFloat(x) * 1000) || 0;
-  return Math.round(Number(x)) || 0;
+  let s = String(x || '').trim().toLowerCase().replace(/^rp\.?\s*/i, '').replace(/\s+/g, '');
+  if (!s || s.startsWith('-')) return 0;
+
+  let mult = 1;
+  if (/(jt|juta)$/.test(s)) {
+    mult = 1000000;
+    s = s.replace(/(jt|juta)$/, '');
+  } else if (/(rb|ribu|k)$/.test(s)) {
+    mult = 1000;
+    s = s.replace(/(rb|ribu|k)$/, '');
+  }
+
+  if (mult > 1) {
+    // Support pemisah ribuan (1.500rb) sekaligus desimal titik/koma (1.5jt / 1,5jt)
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '.');
+    }
+    const num = Number(s);
+    return isFinite(num) && num > 0 ? Math.round(num * mult) : 0;
+  }
+
+  // Tanpa suffix: dukung format ribuan Indonesia (3.000.000) atau angka biasa
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) {
+    s = s.replace(/\./g, '').replace(',', '.');
+  } else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) {
+    s = s.replace(/,/g, '');
+  } else {
+    s = s.replace(/,/g, '.');
+  }
+  const val = Number(s);
+  return isFinite(val) && val > 0 ? Math.round(val) : 0;
+}
+
+function getZonedCalendar_(now) {
+  const iso = Utilities.formatDate(now, CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  const parts = iso.split('-');
+  const year = Number(parts[0]);
+  const month = Number(parts[1]); // 1-12
+  const day = Number(parts[2]);
+
+  const pad = function (n) { return String(n).padStart(2, '0'); };
+  const todayStr = pad(day) + '/' + pad(month) + '/' + year;
+  const thisMonthStr = pad(month) + '/' + year;
+
+  const prevYear = month === 1 ? year - 1 : year;
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevMonthStr = pad(prevMonth) + '/' + prevYear;
+  const prevMonthDays = new Date(year, month - 1, 0).getDate();
+
+  const todayEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
+  const sevenDaysAgo = new Date(year, month - 1, day - 6, 0, 0, 0, 0);
+
+  return {
+    year: year,
+    month: month,
+    day: day,
+    todayStr: todayStr,
+    thisMonthStr: thisMonthStr,
+    prevMonthStr: prevMonthStr,
+    prevMonthDays: prevMonthDays,
+    todayEnd: todayEnd,
+    sevenDaysAgo: sevenDaysAgo,
+  };
+}
+
+function formatTimestampCell_(cell) {
+  if (cell instanceof Date && !isNaN(cell.getTime())) {
+    return Utilities.formatDate(cell, CONFIG.TIMEZONE, 'dd/MM/yyyy HH:mm:ss');
+  }
+  return String(cell || '');
+}
+
+function formatDateCell_(cell) {
+  if (cell instanceof Date && !isNaN(cell.getTime())) {
+    return Utilities.formatDate(cell, CONFIG.TIMEZONE, 'dd/MM/yyyy');
+  }
+  return String(cell || '');
 }
 
 function parseIdDate_(str) {
+  if (str instanceof Date && !isNaN(str.getTime())) {
+    const formatted = Utilities.formatDate(str, CONFIG.TIMEZONE, 'dd/MM/yyyy');
+    return parseIdDate_(formatted);
+  }
   const m = String(str || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/);
   if (!m) return null;
   return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
@@ -1080,7 +1156,8 @@ function formatRupiah_(x) {
 }
 
 function capitalize_(x) {
-  return x ? x.charAt(0).toUpperCase() + x.slice(1) : CONFIG.DEFAULT_REKENING;
+  if (!x) return CONFIG.DEFAULT_REKENING;
+  return /[A-Z]/.test(x) ? x : x.charAt(0).toUpperCase() + x.slice(1);
 }
 
 function respond_(text) {
