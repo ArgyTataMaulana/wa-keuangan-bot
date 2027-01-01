@@ -60,7 +60,7 @@ Catat keuangan pribadi & bisnis cukup lewat chat/suara, otomatis masuk ke **Goog
 2. Saat pertama kali dibuka, masukkan:
    * **URL Google Apps Script** (dari langkah 6)
    * **Kode Rahasia (API Secret)** (sama dengan yang kamu buat di langkah 4)
-3. Klik **Simpan & Mulai**.
+3. Klik **Tes & Hubungkan**.
 4. **Install di Layar Utama HP:**
    * **Android (Chrome):** Menu titik 3 → *Tambahkan ke layar utama / Install app*.
    * **iPhone (Safari):** Tombol *Share* → *Add to Home Screen*.
@@ -112,3 +112,4 @@ Jika kamu juga ingin mencatat langsung dari WhatsApp:
 * **Muncul "🔒 Akses ditolak: Kode Rahasia tidak cocok":** Pastikan `API_SECRET` di Apps Script sama persis dengan yang dimasukkan di PWA atau `.env`.
 * **PDF Invoice tidak muncul:** Jalankan fungsi `setupAwal` sekali di editor Apps Script agar izin Google Drive aktif.
 * **Gagal terhubung dari PWA:** Pastikan saat Deploy Web App, pilihan *Who has access* adalah **Anyone** (bukan *Only myself*).
+* **Muncul "Respons tidak valid" / "bukan format FinanceEngine v5.0":** Link Web App masih menjalankan deployment versi lama atau proyek lain. Tempel seluruh isi `google-apps-script/FinanceEngine-v5.0.gs` ke `Code.gs`, simpan, lalu klik **Deploy → Manage deployments → Edit (ikon pensil) → Version: New version → Deploy**.
