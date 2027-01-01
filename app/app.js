@@ -90,8 +90,10 @@ let dashboardLoaded  = false;
 let currentPeriod    = 'bulan_ini';
 let cachedRecentTx   = [];
 let connectionState  = { connected: false, sheetName: '', sheetUrl: '' };
+let dashboardRequestId = 0;
+let setupCloseTimer  = null;
 
-const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(\?.*)?$/;
+const APPS_SCRIPT_URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/\s]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec(\?.*)?$/;
 
 const CHART_COLORS = ['#10b981', '#60a5fa', '#fb7185', '#f59e0b', '#a78bfa', '#2dd4bf'];
 
@@ -117,10 +119,61 @@ function sanitizeMessage(value) {
   return { text };
 }
 
+function sha256Fallback(ascii) {
+  const bytes = new TextEncoder().encode(ascii);
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let i = 0; i < paddedLen; i += 64) {
+    for (let j = 0; j < 16; j++) w[j] = view.getUint32(i + j * 4, false);
+    for (let j = 16; j < 64; j++) {
+      const s0 = rotr(w[j - 15], 7) ^ rotr(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+      const s1 = rotr(w[j - 2], 17) ^ rotr(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+      w[j] = (w[j - 16] + s0 + w[j - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let j = 0; j < 64; j++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[j] + w[j]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
 async function hashPin(pin) {
-  const data = new TextEncoder().encode('keuangan-ai-pin:' + pin);
-  const buf = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  const raw = 'keuangan-ai-pin:' + pin;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(raw);
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return sha256Fallback(raw);
 }
 
 // ================================================================
@@ -195,48 +248,103 @@ async function pingAppsScript(url, secret) {
     }
   };
 
+  const tryDashboardFallback = async () => {
+    const second = await sendProbe('dashboard_data');
+    if (!second.httpOk) {
+      return { ok: false, error: `Server error HTTP ${second.status}. Pastikan link Web App benar.` };
+    }
+    const secTrim = second.text.trim();
+    if (secTrim.startsWith('<')) {
+      return {
+        ok: false,
+        error: 'Akses Web App masih terkunci. Di Apps Script, ubah akses Deploy menjadi "Siapa saja (Anyone)".',
+      };
+    }
+    if (secTrim.includes('Akses ditolak')) {
+      return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok.' };
+    }
+    if (secTrim.includes('SPREADSHEET_ID')) {
+      return { ok: false, error: 'SPREADSHEET_ID belum diset di Script Properties Apps Script.' };
+    }
+    try {
+      const dash = JSON.parse(secTrim);
+      if (dash && dash.ok === true) {
+        return {
+          ok: true,
+          version: '5.0',
+          spreadsheetName: 'Google Sheets',
+          spreadsheetUrl: '',
+          checks: { spreadsheet: true, groqKey: true, apiSecret: Boolean(secret), sheetsReady: true },
+        };
+      }
+      if (dash && dash.ok === false) {
+        return { ok: false, error: dash.error || 'Gagal verifikasi Apps Script.' };
+      }
+    } catch (_) {}
+    if (secTrim.startsWith('Terjadi kesalahan:')) {
+      return { ok: false, error: secTrim.slice(0, 160) };
+    }
+    return null;
+  };
+
   try {
     const first = await sendProbe('health_check');
     if (!first.httpOk) {
       return { ok: false, error: `Server error HTTP ${first.status}. Pastikan link Web App benar.` };
     }
-    if (first.text.trim().startsWith('<')) {
+    const trimmed = first.text.trim();
+    if (!trimmed) {
+      return {
+        ok: false,
+        error: 'Apps Script mengembalikan respons kosong. Pastikan kode FinanceEngine-v5.0.gs sudah di-deploy dengan Versi baru.',
+      };
+    }
+    if (trimmed.startsWith('<')) {
       return {
         ok: false,
         error: 'Akses Web App masih terkunci. Di Apps Script, ubah akses Deploy menjadi "Siapa saja (Anyone)".',
       };
     }
 
+    let parsed;
+    let isJson = false;
     try {
-      const json = JSON.parse(first.text);
-      if (json && typeof json.ok === 'boolean') return json;
-    } catch (_) {
-      // Fallback: jika script v5.0 belum punya health_check, coba dashboard_data langsung
-      if (first.text.includes('Pesan kosong')) {
-        const second = await sendProbe('dashboard_data');
-        try {
-          const dash = JSON.parse(second.text);
-          if (dash && dash.ok) {
-            return {
-              ok: true,
-              version: '5.0',
-              spreadsheetName: 'Google Sheets',
-              spreadsheetUrl: '',
-              checks: { spreadsheet: true, groqKey: true, apiSecret: Boolean(secret), sheetsReady: true },
-            };
-          }
-        } catch (_) {}
-        return {
-          ok: false,
-          error: 'Link ini masih pakai kode lama. Copy isi FinanceEngine-v5.0.gs lalu Deploy ulang (pilih Versi baru).',
-        };
-      }
-      if (first.text.includes('Akses ditolak')) {
-        return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok.' };
-      }
-      return { ok: false, error: 'Balasan tidak dikenali: ' + first.text.slice(0, 120) };
+      parsed = JSON.parse(trimmed);
+      isJson = true;
+    } catch (_) {}
+
+    if (isJson && parsed && typeof parsed === 'object' && typeof parsed.ok === 'boolean') {
+      return parsed;
     }
-    return { ok: false, error: 'Respons tidak valid dari Apps Script.' };
+
+    // Jika respons berupa string biasa atau JSON string (mis. script v5.0 awal / v4.2)
+    const textReply = isJson && typeof parsed === 'string' ? parsed : trimmed;
+    if (textReply.includes('Akses ditolak')) {
+      return { ok: false, error: 'Kode Rahasia (API Secret) tidak cocok.' };
+    }
+    if (textReply.includes('Pesan kosong')) {
+      const fallback = await tryDashboardFallback();
+      if (fallback) return fallback;
+      return {
+        ok: false,
+        error: 'Link ini masih pakai kode lama. Copy isi FinanceEngine-v5.0.gs lalu Deploy ulang (pilih Versi baru / New version).',
+      };
+    }
+
+    // Jika respons berupa JSON tanpa field boolean `ok` (mis. deployment proyek lain / versi lama)
+    if (isJson) {
+      const fallback = await tryDashboardFallback();
+      if (fallback) return fallback;
+      const detail = parsed && typeof parsed === 'object'
+        ? (parsed.error || parsed.message || trimmed.slice(0, 120))
+        : trimmed.slice(0, 120);
+      return {
+        ok: false,
+        error: `Respons Apps Script bukan format FinanceEngine v5.0 (${detail}). Pastikan Code.gs sudah diisi FinanceEngine-v5.0.gs lalu Deploy ulang (pilih Versi baru / New version).`,
+      };
+    }
+
+    return { ok: false, error: 'Balasan tidak dikenali: ' + trimmed.slice(0, 140) };
   } catch (err) {
     if (err.name === 'AbortError') {
       return { ok: false, error: 'Timeout (15 detik) — Google Apps Script lambat merespons. Coba klik lagi.' };
@@ -393,7 +501,7 @@ function setupSpeechRecognition() {
   recognition.onerror = () => {
     stopRecording();
     setStatus('⚠️ Suara tidak terdeteksi', 'error');
-    setTimeout(() => setStatus('● Siap', ''), 3000);
+    setTimeout(restoreIdleStatus, 3000);
   };
 
   recognition.onend = stopRecording;
@@ -402,7 +510,7 @@ function setupSpeechRecognition() {
 function stopRecording() {
   isRecording = false;
   micBtn?.classList.remove('recording');
-  setStatus('● Siap', '');
+  restoreIdleStatus();
 }
 
 function toggleRecording() {
@@ -547,12 +655,17 @@ function switchTab(tab) {
 // ================================================================
 async function loadDashboard(showLoading = true) {
   if (!scriptUrl) return showSetupModal();
+  const reqId = ++dashboardRequestId;
   if (showLoading) dashUpdated.textContent = 'Memuat data terbaru...';
   dashRefreshBtn.disabled = true;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
 
   try {
     const res = await fetch(scriptUrl, {
       method: 'POST',
+      signal: controller.signal,
       body: JSON.stringify({
         action: 'dashboard_data',
         period: currentPeriod,
@@ -561,13 +674,21 @@ async function loadDashboard(showLoading = true) {
         session: 'keuangan-pwa',
       }),
     });
+    if (!res.ok) throw new Error(`Server error HTTP ${res.status}.`);
     const text = await res.text();
+    if (reqId !== dashboardRequestId) return;
+    if (text.trim().startsWith('<')) {
+      throw new Error('Akses Web App masih terkunci. Ubah akses Deploy menjadi "Anyone".');
+    }
     let data;
     try { data = JSON.parse(text); } catch (_) {
       if (text.includes('Pesan kosong')) {
         throw new Error('Apps Script kamu masih versi lama. Deploy ulang FinanceEngine-v5.0.gs lalu update URL di Pengaturan Koneksi.');
       }
-      throw new Error(text || 'Respons bukan JSON valid');
+      if (text.includes('Akses ditolak')) {
+        throw new Error('Kode Rahasia (API Secret) tidak cocok.');
+      }
+      throw new Error(text.slice(0, 140) || 'Respons bukan JSON valid');
     }
     if (!data || !data.ok) {
       throw new Error(data?.error || 'Gagal memuat data dashboard.');
@@ -577,13 +698,17 @@ async function loadDashboard(showLoading = true) {
     renderDashboard(data);
     dashboardLoaded = true;
   } catch (err) {
+    if (reqId !== dashboardRequestId) return;
     dashUpdated.textContent = '⚠️ Gagal memuat';
     if (dashConnAlert && dashConnMsg) {
-      dashConnMsg.textContent = err.message;
+      dashConnMsg.textContent = err.name === 'AbortError'
+        ? 'Timeout (20 detik) — Apps Script lambat merespons. Coba klik Refresh.'
+        : err.message;
       dashConnAlert.classList.remove('hidden');
     }
   } finally {
-    dashRefreshBtn.disabled = false;
+    clearTimeout(timer);
+    if (reqId === dashboardRequestId) dashRefreshBtn.disabled = false;
   }
 }
 
@@ -779,7 +904,7 @@ function closeConfirm() {
 function showSafetyNotice(message) {
   addBubble(`🛡️ ${message}`, 'bot');
   setStatus('● Pesan tidak dikirim', 'error');
-  setTimeout(() => setStatus('● Siap', ''), 3000);
+  setTimeout(restoreIdleStatus, 3000);
   scrollToBottom();
 }
 
@@ -791,6 +916,10 @@ function updateSetupUrlValidation() {
 }
 
 function showSetupModal(editing = false) {
+  if (setupCloseTimer) {
+    clearTimeout(setupCloseTimer);
+    setupCloseTimer = null;
+  }
   scriptInput.value = editing ? scriptUrl : (scriptInput.value || '');
   secretInput.value = editing ? apiSecret : (secretInput.value || '');
   setupCancelBtn?.classList.toggle('hidden', !scriptUrl);
@@ -862,7 +991,9 @@ async function saveScriptUrl() {
 
   // Tutup otomatis jika semua komponen inti (termasuk Groq Key) sudah siap
   if (c.groqKey) {
-    setTimeout(() => {
+    if (setupCloseTimer) clearTimeout(setupCloseTimer);
+    setupCloseTimer = setTimeout(() => {
+      setupCloseTimer = null;
       setupModal.classList.add('hidden');
       saveUrlBtn.disabled = false;
       saveUrlBtn.textContent = 'Tes & Hubungkan';
@@ -922,9 +1053,13 @@ async function sendMessage(text) {
   showTyping();
   scrollToBottom();
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+
   try {
     const response = await fetch(scriptUrl, {
       method: 'POST',
+      signal: controller.signal,
       body: JSON.stringify({
         body: text,
         secret: apiSecret,
@@ -934,7 +1069,10 @@ async function sendMessage(text) {
     });
 
     if (!response.ok) throw new Error(`Server error: ${response.status}`);
-    const balasan = await response.text();
+    const rawBalasan = await response.text();
+    const balasan = rawBalasan.trim().startsWith('<')
+      ? '⚠️ Akses Web App Apps Script masih terkunci. Pastikan Deploy Web App menggunakan akses "Anyone".'
+      : rawBalasan;
 
     hideTyping();
     addBubble(balasan || '✅ Tercatat!', 'bot');
@@ -944,7 +1082,9 @@ async function sendMessage(text) {
   } catch (err) {
     hideTyping();
     let errMsg;
-    if (!navigator.onLine) {
+    if (err.name === 'AbortError') {
+      errMsg = '⏳ Timeout (30 detik) — Google Apps Script lambat merespons. Coba kirim ulang sebentar lagi.';
+    } else if (!navigator.onLine) {
       errMsg = '📵 Tidak ada koneksi internet. Cek jaringan kamu.';
     } else if (err.message.includes('Failed to fetch') || err.name === 'TypeError') {
       errMsg =
@@ -959,6 +1099,8 @@ async function sendMessage(text) {
     addBubble(errMsg, 'bot');
     setStatus('● Error koneksi (klik cek)', 'error');
     setTimeout(restoreIdleStatus, 3500);
+  } finally {
+    clearTimeout(timer);
   }
 
   isSending = false;
@@ -1046,10 +1188,16 @@ function loadHistory() {
 }
 
 function clearHistory() {
-  if (!confirm('Hapus semua riwayat chat?')) return;
-  localStorage.removeItem(KEY_HISTORY);
-  chatArea.querySelectorAll('.msg-row, .welcome-card').forEach((el) => el.remove());
-  showWelcome();
+  showConfirm(
+    'Hapus riwayat chat?',
+    'Riwayat percakapan di perangkat ini akan dihapus. Data di Google Sheets tetap aman.',
+    () => {
+      localStorage.removeItem(KEY_HISTORY);
+      chatArea.querySelectorAll('.msg-row, .welcome-card').forEach((el) => el.remove());
+      showWelcome();
+    },
+    'Hapus'
+  );
 }
 
 function scrollToBottom() {
